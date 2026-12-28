@@ -6,6 +6,7 @@ import base64
 
 import httpx2 as httpx
 import pytest
+from fastmcp.exceptions import ResourceError
 
 import obsidian_mcp.config as cfg_mod
 from obsidian_mcp import server
@@ -93,16 +94,21 @@ def test_discovery_and_resources_never_expose_denied_content(tmp_path, vault_fac
             "denied/secret.md": "secret topic",
             "denied/secret.pdf": "secret",
             "allowed/public.md": "public topic",
+            "allowed/empty.md": "",
         }
     )
     _configure_scoped_policy(monkeypatch, tmp_path.parent / f"{tmp_path.name}-locks")
 
-    assert [f["path"] for f in c.list_page()["files"]] == ["allowed/public.md"]
+    assert [f["path"] for f in c.list_page()["files"]] == ["allowed/empty.md", "allowed/public.md"]
     assert c.list_page(attachment=True)["attachments"] == []
     assert [r["path"] for r in c.search_files("topic")["results"]] == ["allowed/public.md"]
     batch = c.read_files([c.ReadRequest(path="denied/secret.md")])
     assert batch["files"][0]["result"]["error"]["code"] == "permission_denied"
-    assert server.vault_note_resource("denied/secret.md") == ""
+    assert server.vault_note_resource("allowed/empty.md") == ""
+    with pytest.raises(ResourceError, match="Access denied"):
+        server.vault_note_resource("denied/secret.md")
+    with pytest.raises(ResourceError, match="not found"):
+        server.vault_note_resource("allowed/missing.md")
 
 
 @pytest.mark.asyncio
