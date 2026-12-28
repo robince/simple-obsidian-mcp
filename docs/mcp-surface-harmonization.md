@@ -1,6 +1,6 @@
 # MCP surface harmonization
 
-This fork makes a clean interface break from upstream: one 17-tool base surface, no
+This fork makes a clean interface break from upstream: one 19-tool base surface, no
 focused/full profiles and no legacy MCP aliases. Reconnect clients after upgrading.
 The earlier default-surface proposal in TOOL_SURFACE_SIMPLIFICATION_PLAN.md is
 superseded. Optional Canvas, Excalidraw, Kanban and Bases groups remain opt-in.
@@ -13,13 +13,15 @@ superseded. Optional Canvas, Excalidraw, Kanban and Bases groups remain opt-in.
 | Discover | `list_files`, `search_files`, `list_attachments` |
 | Read | `read_file`, `read_files`, `read_frontmatter`, `get_file_outline`, `read_attachment` |
 | Write Markdown | `create_file`, `edit_file`, `append_file`, `patch_file`, `patch_frontmatter` |
+| Move and delete | `move_file`, `delete_file` |
 | Filesystem extras | `get_backlinks`, `get_tasks`, `add_attachment` |
 
 Every vault operation accepts optional `vault`; a batch selects one vault.
 `list_vaults` returns `{vaults: [{name, description, is_default}]}` and works even
 when an identity has no default vault. Backlinks and tasks return `{backlinks: [...]}`
 and `{tasks: [...]}`. Existing Python helpers are implementation details, not a
-supported legacy MCP surface. Delete/move/folder/bulk flags no longer register tools.
+supported legacy MCP surface. The old delete/move/folder/bulk
+flags no longer register tools; `move_file` and `delete_file` need no flag.
 
 ## Raw reads and literal edits
 
@@ -58,6 +60,30 @@ using the revision actually read. All existing-file transformations re-read unde
 the per-file lock and check the derived revision at commit. Locks are not shared
 with Obsidian Sync, and the final check/rename is not distributed CAS. Never
 blindly retry appends after a conflict or lost response.
+
+## Move and delete
+
+- `move_file(path, newPath, expectedRevision?, vault?)` returns
+  `{path, previousPath, revision, linksToUpdate}`. It takes one note or visible
+  non-Markdown file, creates permitted parents, never overwrites, and requires the
+  same extension. Links are not rewritten. `linksToUpdate` lists indexed notes whose
+  wikilinks use the old path, any trailing part of it, or the old filename, where the
+  new path no longer matches; Markdown-style
+  `[text](path)` links are not indexed and so not reported.
+- `delete_file(path, expectedRevision?, vault?)` returns `{path, trashPath}`. The file
+  goes to the vault-root `.trash/`, with a suffix added if that name is taken.
+  `expectedRevision` is mandatory for Markdown and optional for other files, because a
+  file above the read limit has no revision a client can obtain.
+
+Both need read and write access to every named path. `.trash/` itself does not need to be
+in `WRITE_PATHS`, and stays closed to direct access through the deny rules. There is no
+restore, permanent delete or whole-folder tool.
+
+A move links the new name and then removes the old one, so it cannot replace a file that
+appears meanwhile, and an interruption can leave both names but not lose content. Between
+mounts, it copies the file, checks the copy's hash, and then removes the original.
+
+## Limits
 
 Note reads/writes and attachment reads: 512000 bytes. Patch strings: 64000 bytes.
 Ranges still require the whole file to fit the read limit. Batch combined wire

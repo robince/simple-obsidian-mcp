@@ -195,6 +195,130 @@ def _revision_at(parent_fd: int, leaf: str) -> FileRevision | None:
         os.close(fd)
 
 
+def _checked_revision(
+    parent_fd: int, leaf: str, relative: str, expected: str | None
+) -> FileRevision:
+    _ensure_not_symlink(parent_fd, leaf)
+    current = _revision_at(parent_fd, leaf)
+    if current is None:
+        raise FileNotFoundError(f"Path not found: {relative!r}")
+    if expected is not None and current.token != normalize_revision_token(expected):
+        raise RevisionConflictError(relative, expected, current)
+    return current
+
+
+def _same_file(first_fd: int, first: str, second_fd: int, second: str) -> bool:
+    try:
+        return os.path.samestat(_stat_at(first_fd, first), _stat_at(second_fd, second))
+    except FileNotFoundError:
+        return False
+
+
+def _unique_trash_name(name: str) -> str:
+    stem, dot, suffix = name.rpartition(".")
+    if not dot:
+        return f"{name}-{uuid.uuid4().hex[:8]}"
+    return f"{stem}-{uuid.uuid4().hex[:8]}.{suffix}"
+
+
+def _relocate_file(
+    src_parent: int,
+    src_leaf: str,
+    dst_parent: int,
+    dst_leaf: str,
+    relative: str,
+    revision: FileRevision,
+) -> None:
+    """Move one regular file, raising FileExistsError instead of replacing.
+
+    link + unlink is used because rename(2) silently replaces its target. The
+    source name is removed last, so an interruption can leave two names but
+    never lose the content.
+    """
+    try:
+        os.link(
+            src_leaf,
+            dst_leaf,
+            src_dir_fd=src_parent,
+            dst_dir_fd=dst_parent,
+            follow_symlinks=False,
+        )
+    except OSError as exc:
+        # EPERM covers Linux protected_hardlinks, which refuses links to files
+        # owned by another user even where a move is permitted.
+        if exc.errno not in {errno.EXDEV, errno.EPERM}:
+            raise
+        _copy_file(src_parent, src_leaf, dst_parent, dst_leaf, relative, revision)
+    try:
+        os.fsync(dst_parent)
+        # The sync daemon does not take our locks, so look once more before
+        # removing the only name a concurrent replacement may have.
+        latest = _revision_at(src_parent, src_leaf)
+        if latest is not None:
+            if latest.token != revision.token:
+                raise RevisionConflictError(relative, revision.token, latest)
+            os.unlink(src_leaf, dir_fd=src_parent)
+    except (OSError, RevisionConflictError):
+        # Undo only while the source name is still there.
+        with contextlib.suppress(OSError):
+            _stat_at(src_parent, src_leaf)
+            os.unlink(dst_leaf, dir_fd=dst_parent)
+        raise
+    os.fsync(src_parent)
+
+
+def _copy_file(
+    src_parent: int,
+    src_leaf: str,
+    dst_parent: int,
+    dst_leaf: str,
+    relative: str,
+    revision: FileRevision,
+) -> None:
+    """Copy across mounts (including nested bind mounts), verified and create-only."""
+    # Avoid copying a large file only to reject it. The link below still decides.
+    with contextlib.suppress(FileNotFoundError):
+        _stat_at(dst_parent, dst_leaf)
+        raise FileExistsError(errno.EEXIST, "Target already exists", dst_leaf)
+    tmp_name = f".obsidian-mcp-tmp-{uuid.uuid4().hex}"
+    src_fd = os.open(src_leaf, _file_flags(), dir_fd=src_parent)
+    try:
+        info = os.fstat(src_fd)
+        tmp_fd = os.open(
+            tmp_name,
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0),
+            0o600,
+            dir_fd=dst_parent,
+        )
+        try:
+            try:
+                digest = hashlib.sha256()
+                while chunk := os.read(src_fd, 1024 * 1024):
+                    digest.update(chunk)
+                    _write_all(tmp_fd, chunk)
+                if digest.hexdigest() != revision.sha256:
+                    raise RevisionConflictError(
+                        relative, revision.token, _revision_at(src_parent, src_leaf)
+                    )
+                os.fchmod(tmp_fd, stat.S_IMODE(info.st_mode) & 0o777)
+                os.utime(tmp_fd, ns=(info.st_atime_ns, info.st_mtime_ns))
+                os.fsync(tmp_fd)
+            finally:
+                os.close(tmp_fd)
+            os.link(
+                tmp_name,
+                dst_leaf,
+                src_dir_fd=dst_parent,
+                dst_dir_fd=dst_parent,
+                follow_symlinks=False,
+            )
+        finally:
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(tmp_name, dir_fd=dst_parent)
+    finally:
+        os.close(src_fd)
+
+
 def _scandir_tree(fd: int, prefix: str = "") -> Iterator[tuple[str, os.stat_result, bool]]:
     """Yield all descendants, rejecting symlinks and using stable dirfds."""
     with os.scandir(fd) as entries:
@@ -769,29 +893,108 @@ class VaultStorage:
                 destination=None,
                 permanent=False,
             )
-        with _opened_dir(self.policy.root, "") as root_fd:
+        with (
+            self._opened_trash() as trash_fd,
+            _opened_parent(self.policy.root, source.relative) as (src_parent, src_leaf),
+        ):
+            _ensure_not_symlink(src_parent, src_leaf)
+            destination_name = src_leaf
+            try:
+                _stat_at(trash_fd, destination_name)
+            except FileNotFoundError:
+                pass
+            else:
+                destination_name = _unique_trash_name(src_leaf)
+            os.rename(src_leaf, destination_name, src_dir_fd=src_parent, dst_dir_fd=trash_fd)
+            return source, self.policy.root / ".trash" / destination_name
+
+    @contextlib.contextmanager
+    def _opened_trash(self) -> Iterator[int]:
+        """Yield the vault-root trash directory, creating it when missing."""
+        with _opened_dir(self.policy.root) as root_fd:
             try:
                 trash_fd = os.open(".trash", _dir_flags(), dir_fd=root_fd)
             except FileNotFoundError:
-                os.mkdir(".trash", 0o700, dir_fd=root_fd)
+                # Another delete may create it at the same moment.
+                with contextlib.suppress(FileExistsError):
+                    os.mkdir(".trash", 0o700, dir_fd=root_fd)
                 trash_fd = os.open(".trash", _dir_flags(), dir_fd=root_fd)
             try:
-                with _opened_parent(self.policy.root, source.relative) as (src_parent, src_leaf):
-                    _ensure_not_symlink(src_parent, src_leaf)
-                    destination_name = source.relative.rsplit("/", 1)[-1]
-                    try:
-                        _stat_at(trash_fd, destination_name)
-                    except FileNotFoundError:
-                        pass
-                    else:
-                        stem, dot, suffix = destination_name.rpartition(".")
-                        if not dot:
-                            stem, suffix = destination_name, ""
-                        destination_name = f"{stem}-{uuid.uuid4().hex[:8]}{('.' + suffix) if suffix else ''}"
-                    os.rename(src_leaf, destination_name, src_dir_fd=src_parent, dst_dir_fd=trash_fd)
-                    return source, self.policy.root / ".trash" / destination_name
+                yield trash_fd
             finally:
                 os.close(trash_fd)
+
+    def move_file(
+        self, from_path: str, to_path: str, *, expected_revision: str | None = None
+    ) -> FileRevision:
+        """Move one regular file without ever replacing an existing one."""
+        source = self.resolve_delete(from_path)
+        destination = self.resolve_write(to_path)
+        if source.relative == destination.relative:
+            raise VaultPathError("Source and destination must differ")
+        with _opened_parent(self.policy.root, source.relative) as (src_parent, src_leaf):
+            revision = _checked_revision(src_parent, src_leaf, source.relative, expected_revision)
+            with self._opened_write_parent(destination) as (dst_parent, dst_leaf):
+                src_dir = source.relative.rpartition("/")[0]
+                dst_dir = destination.relative.rpartition("/")[0]
+                if (
+                    src_dir != dst_dir
+                    and src_dir.casefold() == dst_dir.casefold()
+                    and os.path.samestat(os.fstat(src_parent), os.fstat(dst_parent))
+                ):
+                    # The folder would keep its name on disk while the caller,
+                    # log and index were told the new one.
+                    raise VaultPathError(
+                        f"newPath changes only the letter case of folder {src_dir!r}; "
+                        "folders cannot be renamed"
+                    )
+                if (
+                    src_leaf.casefold() == dst_leaf.casefold()
+                    and _same_file(src_parent, src_leaf, dst_parent, dst_leaf)
+                    and dst_leaf not in os.listdir(dst_parent)
+                ):
+                    # A case-only rename on a case-insensitive filesystem: the
+                    # destination "exists" only because it is the source. A real
+                    # second entry (a hard link left by an interrupted move) must
+                    # not get here, because rename(2) would silently do nothing.
+                    os.rename(src_leaf, dst_leaf, src_dir_fd=src_parent, dst_dir_fd=dst_parent)
+                    os.fsync(dst_parent)
+                else:
+                    try:
+                        _relocate_file(
+                            src_parent, src_leaf, dst_parent, dst_leaf, source.relative, revision
+                        )
+                    except FileExistsError:
+                        raise FileExistsError(
+                            f"Target already exists: {destination.relative!r}"
+                        ) from None
+        return revision
+
+    def trash_file(self, path: str, *, expected_revision: str | None = None) -> str:
+        """Move one regular file into ``.trash`` and return its vault-relative path there."""
+        source = self.resolve_delete(path)
+        with _opened_parent(self.policy.root, source.relative) as (src_parent, src_leaf):
+            revision = _checked_revision(src_parent, src_leaf, source.relative, expected_revision)
+            try:
+                with self._opened_trash() as trash_fd:
+                    name = src_leaf
+                    try:
+                        _relocate_file(
+                            src_parent, src_leaf, trash_fd, name, source.relative, revision
+                        )
+                    except FileExistsError:
+                        name = _unique_trash_name(src_leaf)
+                        _relocate_file(
+                            src_parent, src_leaf, trash_fd, name, source.relative, revision
+                        )
+            except OSError as exc:
+                if exc.errno in {errno.EROFS, errno.EACCES, errno.EPERM}:
+                    raise WritePermissionError(
+                        "The file could not be moved to the vault's .trash folder because "
+                        "it or .trash is not writable; nothing was deleted"
+                    ) from exc
+                raise
+        return f".trash/{name}"
 
     def list_trash(self) -> list[TrashEntry]:
         try:

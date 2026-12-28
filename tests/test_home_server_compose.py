@@ -18,6 +18,9 @@ def test_home_server_compose_has_read_only_vault_and_nested_write_overlays():
     assert "${HOST_VAULT_PATH:?set HOST_VAULT_PATH in .env}:/vault:ro" in service["volumes"]
     assert any(":/vault/${AI_MEMORY_PATH:-AI-Memory}:rw" in mount for mount in service["volumes"])
     assert any(":/vault/${AI_OUTPUT_PATH:-AI-Output}:rw" in mount for mount in service["volumes"])
+    # delete_file needs a writable .trash, while tools stay denied direct access.
+    assert "${HOST_VAULT_PATH:?}/.trash:/vault/.trash:rw" in service["volumes"]
+    assert ".trash/" in service["environment"]["DENY_READ_PATHS"]
     assert "${MCP_DATA_PATH:?set MCP_DATA_PATH in .env}:/data:rw" in service["volumes"]
     assert service["environment"]["WRITE_PATHS"] == "${AI_MEMORY_PATH:-AI-Memory}/,${AI_OUTPUT_PATH:-AI-Output}/"
     assert service["environment"]["DENY_WRITE_PATHS"] == ".obsidian/,.trash/,_AI_INSTRUCTIONS.md"

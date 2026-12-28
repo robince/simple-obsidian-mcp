@@ -548,6 +548,62 @@ def patch_frontmatter(
     return {**result, "updated": updated, "removed": removed}
 
 
+def existing_file_path(storage: VaultStorage, path: str) -> str:
+    """Authorize a whole-file operation on a note or a visible non-Markdown file."""
+    path = storage.resolve_write(path).relative
+    storage.resolve_read(path)
+    return path if path.lower().endswith(".md") else validate_attachment_path(path)
+
+
+def delete_file(path: str, expectedRevision=None, index=None) -> dict:
+    storage = VaultStorage.from_config()
+    path = existing_file_path(storage, path)
+    if path.lower().endswith(".md") and not expectedRevision:
+        raise Problem("invalid_input", "expectedRevision is required to delete Markdown")
+    with acquire_lock(path, lock_path=get_config().lock_path):
+        trashed = storage.trash_file(path, expected_revision=expectedRevision)
+    log_write("delete_file", path, f"moved to {trashed}")
+    if index is not None:
+        index.update(path)
+    return {"path": path, "trashPath": trashed}
+
+
+def move_file(path: str, newPath: str, expectedRevision=None, index=None) -> dict:
+    storage = VaultStorage.from_config()
+    path = existing_file_path(storage, path)
+    target = existing_file_path(storage, newPath)
+    if PurePosixPath(path).suffix.lower() != PurePosixPath(target).suffix.lower():
+        raise Problem("invalid_input", "newPath must be a full file path with the same extension")
+    if path == target:
+        raise Problem("invalid_input", "path and newPath must differ")
+    # Resolve links first: an index that is still building must fail before the move.
+    links = index.get_links_broken_by_move(path, target) if index is not None else []
+    lock_path = get_config().lock_path
+    # Sorted, so that two opposite moves cannot deadlock.
+    first, second = sorted((path, target))
+    with (
+        acquire_lock(first, lock_path=lock_path),
+        acquire_lock(second, lock_path=lock_path),
+    ):
+        try:
+            revision = storage.move_file(path, target, expected_revision=expectedRevision)
+        except FileExistsError as exc:
+            raise Problem("invalid_input", f"{exc}; nothing was moved") from exc
+    log_write("move_file", target, f"moved from {path}")
+    if index is not None:
+        # Not update(): after a case-only rename the old name still resolves on
+        # a case-insensitive filesystem and would be indexed again.
+        index.remove(path)
+        index.update(target)
+    return {
+        "path": target,
+        "previousPath": path,
+        "revision": revision.token,
+        # A note that links to itself by path is now found at its new path.
+        "linksToUpdate": sorted({target if link == path else link for link in links}),
+    }
+
+
 def read_attachment(path: str) -> dict:
     if path.lower().endswith(".md"):
         raise Problem("invalid_input", "Use read_file for Markdown")

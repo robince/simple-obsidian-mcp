@@ -190,9 +190,10 @@ operations directly. If the source and `.trash` are on different mounts,
 `rename(2)` returns `EXDEV`; report that limitation and do not fall back to a
 non-atomic copy-and-delete sequence.
 
-The hardened nested-bind home-server profile deliberately keeps delete and
-restore disabled because its writable subfolders and vault-root `.trash` cross
-mount boundaries.
+Single files are different, and `move_file` and `delete_file` do copy across
+mounts. The copy is complete and verified before the original is removed, so an
+interruption can only leave a duplicate. The hardened home-server profile mounts
+`.trash` read-write for this reason. Folder operations stay unavailable there.
 
 Permanent recursive folder deletion should remain unavailable. It is destructive
 and can stop halfway, while the intended deployment already has a safer trash or

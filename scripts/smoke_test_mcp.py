@@ -62,6 +62,8 @@ async def run(args: argparse.Namespace) -> None:
             "patch_frontmatter",
             "search_files",
             "edit_file",
+            "move_file",
+            "delete_file",
         }
         missing = required - tools
         if missing:
@@ -199,6 +201,24 @@ async def run(args: argparse.Namespace) -> None:
             if args.denied_note and (args.vault_path / args.denied_note).exists():
                 raise RuntimeError("Denied note was unexpectedly created on disk")
 
+        moved_note = f"{args.note.removesuffix('.md')}-moved.md"
+        moved = _structured(
+            await client.call_tool("move_file", {"path": args.note, "newPath": moved_note})
+        )
+        gone = await client.call_tool("read_file", {"path": args.note}, raise_on_error=False)
+        _require_rejection(gone, "Reading the old path after a move")
+        deleted = _structured(
+            await client.call_tool(
+                "delete_file", {"path": moved_note, "expectedRevision": moved["revision"]}
+            )
+        )
+        if args.vault_path:
+            trashed = args.vault_path / deleted["trashPath"]
+            if trashed.read_bytes() != UPDATED_CONTENT.encode("utf-8"):
+                raise RuntimeError(f"Trashed content differs at {trashed}")
+            if (args.vault_path / moved_note).exists():
+                raise RuntimeError("Deleted note is still in place")
+
         print(
             json.dumps(
                 {
@@ -208,6 +228,7 @@ async def run(args: argparse.Namespace) -> None:
                     "updated_revision": updated["revision"],
                     "denied_write": denied_write,
                     "note": args.note,
+                    "trash_path": deleted["trashPath"],
                 },
                 indent=2,
                 sort_keys=True,

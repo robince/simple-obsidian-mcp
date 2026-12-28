@@ -99,6 +99,44 @@
     ],
     "type": "object"
   },
+  "delete_file": {
+    "additionalProperties": false,
+    "properties": {
+      "expectedRevision": {
+        "anyOf": [
+          {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null
+      },
+      "path": {
+        "maxLength": 1024,
+        "minLength": 1,
+        "type": "string"
+      },
+      "vault": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null
+      }
+    },
+    "required": [
+      "path"
+    ],
+    "type": "object"
+  },
   "edit_file": {
     "additionalProperties": false,
     "properties": {
@@ -332,6 +370,50 @@
   "list_vaults": {
     "additionalProperties": false,
     "properties": {},
+    "type": "object"
+  },
+  "move_file": {
+    "additionalProperties": false,
+    "properties": {
+      "expectedRevision": {
+        "anyOf": [
+          {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null
+      },
+      "newPath": {
+        "maxLength": 1024,
+        "minLength": 1,
+        "type": "string"
+      },
+      "path": {
+        "maxLength": 1024,
+        "minLength": 1,
+        "type": "string"
+      },
+      "vault": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null
+      }
+    },
+    "required": [
+      "path",
+      "newPath"
+    ],
     "type": "object"
   },
   "patch_file": {

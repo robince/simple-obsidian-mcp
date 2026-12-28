@@ -112,6 +112,8 @@ class VaultIndex:
                     if candidate.relative.lower().endswith(".md") and not self._is_excluded(candidate.relative):
                         self.update(candidate.relative)
                 return
+            if not rel.lower().endswith(".md"):
+                return
             raw, revision = self._storage.read_text_with_revision(rel)
             note = parse_note(raw, path=rel)
             self.remove(rel)
@@ -213,6 +215,24 @@ class VaultIndex:
             for key in keys:
                 results.update(self._backlinks.get(key, set()))
             return sorted(results)
+
+    def get_links_broken_by_move(self, old_path: str, new_path: str) -> list[str]:
+        """Return notes whose wikilinks name ``old_path`` in a way the move invalidates.
+
+        Obsidian accepts any trailing part of a path, so ``Work/2025/a.md`` can
+        be linked as ``a``, ``2025/a`` or ``Work/2025/a``. Only forms that no
+        longer match are reported. Links by alias move with the note.
+        """
+        self._assert_ready()
+
+        def names(path: str) -> set[str]:
+            parts = path.lower().split("/")
+            suffixes = {"/".join(parts[i:]) for i in range(len(parts))}
+            return suffixes | {s[:-3] for s in suffixes if s.endswith(".md")}
+
+        broken = names(old_path) - names(new_path)
+        with self._lock:
+            return sorted({note for key in broken for note in self._backlinks.get(key, ())})
 
     def get_notes_by_tag(self, tag: str) -> list[str]:
         self._assert_ready()
