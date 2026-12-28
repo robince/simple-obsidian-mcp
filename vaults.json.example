@@ -28,7 +28,13 @@
     {
       "type": "github_login",
       "value": "your-coworkers-github-username",
-      "vaults": ["monari"]
+      "vaults": {
+        "monari": {
+          "read_paths": ["02-Areas/monari/"],
+          "deny_read_paths": ["02-Areas/monari/salaries/"],
+          "write_paths": ["02-Areas/monari/shared/"]
+        }
+      }
     }
   ]
 }

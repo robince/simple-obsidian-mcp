@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+from collections.abc import Iterable
 from datetime import date
 
 from ..config import get_config
 from ..domain.index import VaultIndex
 from ..domain.parser import parse_note
 from ..storage.filesystem import VaultStorage
+from ..storage.policy import VaultAccessPolicy
 
 
 def _load_note(vault_path, note_path: str):
@@ -13,8 +15,18 @@ def _load_note(vault_path, note_path: str):
     return parse_note(VaultStorage.from_config().read_text(note_path), path=note_path)
 
 
+def _readable(paths: Iterable[str]) -> list[str]:
+    """Keep the indexed paths the calling identity may read.
+
+    The index is shared by every identity and holds everything the vault's own
+    policy allows, so anything answered from it needs this filter.
+    """
+    policy = VaultAccessPolicy.from_config(get_config())
+    return [path for path in paths if policy.permits_read(path)]
+
+
 def get_backlinks(path: str, index: VaultIndex) -> list[str]:
-    return index.get_backlinks(path)
+    return _readable(index.get_backlinks(path))
 
 
 def get_vault_conventions() -> str:
@@ -51,10 +63,9 @@ def get_tasks(
             raise ValueError(f"{name} must be a valid YYYY-MM-DD date")
     tag = tag.removeprefix("#") if tag else None
     cfg = get_config()
-    all_notes = index.get_all_notes()
     results: list[dict] = []
 
-    for note_path in sorted(all_notes):
+    for note_path in sorted(_readable(index.get_all_notes())):
         if folder and not note_path.startswith(folder.rstrip("/") + "/"):
             continue
         try:
