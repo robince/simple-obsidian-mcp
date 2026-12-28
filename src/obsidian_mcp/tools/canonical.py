@@ -578,6 +578,8 @@ def move_file(path: str, newPath: str, expectedRevision=None, index=None) -> dic
         raise Problem("invalid_input", "path and newPath must differ")
     # Resolve links first: an index that is still building must fail before the move.
     links = index.get_links_broken_by_move(path, target) if index is not None else []
+    # Every identity shares the index, so leave out notes this one cannot read.
+    links = [link for link in links if storage.policy.permits_read(link)]
     lock_path = get_config().lock_path
     # Sorted, so that two opposite moves cannot deadlock.
     first, second = sorted((path, target))
