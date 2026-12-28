@@ -55,8 +55,8 @@ because that installs upstream's package from PyPI. This fork is not published o
 
 **From source (recommended, uses the tested versions in `uv.lock`):**
 ```bash
-git clone https://github.com/robince/obsidian-mcp.git
-cd obsidian-mcp
+git clone https://github.com/robince/simple-obsidian-mcp.git
+cd simple-obsidian-mcp
 uv sync
 VAULT_PATH=/your/vault uv run simple-obsidian-mcp
 ```
@@ -68,7 +68,7 @@ docker compose up -d --build   # see docker-compose.yml
 
 **Via uvx (no clone needed):**
 ```bash
-VAULT_PATH=/your/vault uvx --from git+https://github.com/robince/obsidian-mcp simple-obsidian-mcp
+VAULT_PATH=/your/vault uvx --from git+https://github.com/robince/simple-obsidian-mcp simple-obsidian-mcp
 ```
 
 ## Configuration
@@ -169,7 +169,7 @@ Add to your MCP config (e.g. `~/.claude/mcp.json`):
   "mcpServers": {
     "obsidian": {
       "command": "uv",
-      "args": ["--directory", "/path/to/obsidian-mcp", "run", "simple-obsidian-mcp"],
+      "args": ["--directory", "/path/to/simple-obsidian-mcp", "run", "simple-obsidian-mcp"],
       "env": {
         "VAULT_PATH": "/path/to/your/obsidian/vault"
       }
@@ -187,7 +187,7 @@ Add to `claude_desktop_config.json`:
   "mcpServers": {
     "obsidian": {
       "command": "uv",
-      "args": ["--directory", "/path/to/obsidian-mcp", "run", "simple-obsidian-mcp"],
+      "args": ["--directory", "/path/to/simple-obsidian-mcp", "run", "simple-obsidian-mcp"],
       "env": {
         "VAULT_PATH": "/path/to/your/obsidian/vault"
       }

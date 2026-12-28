@@ -15,8 +15,8 @@ dependencies = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/robince/obsidian-mcp"
-Repository = "https://github.com/robince/obsidian-mcp"
+Homepage = "https://github.com/robince/simple-obsidian-mcp"
+Repository = "https://github.com/robince/simple-obsidian-mcp"
 Upstream = "https://github.com/ykoellmann/obsidian-mcp"
 
 [project.scripts]
