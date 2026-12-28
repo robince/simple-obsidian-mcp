@@ -219,21 +219,18 @@ class VaultIndex:
     def get_links_broken_by_move(self, old_path: str, new_path: str) -> list[str]:
         """Return notes whose wikilinks name ``old_path`` in a way the move invalidates.
 
-        Links by bare filename keep working while the filename is unchanged,
-        and links by alias move with the note, so neither is reported.
+        Obsidian accepts any trailing part of a path, so ``Work/2025/a.md`` can
+        be linked as ``a``, ``2025/a`` or ``Work/2025/a``. Only forms that no
+        longer match are reported. Links by alias move with the note.
         """
         self._assert_ready()
 
-        def names(path: str) -> tuple[set[str], set[str]]:
-            full = path.lower()
-            leaf = full.rsplit("/", 1)[-1]
-            if full.endswith(".md"):
-                return {full, full[:-3]}, {leaf, leaf[:-3]}
-            return {full}, {leaf}
+        def names(path: str) -> set[str]:
+            parts = path.lower().split("/")
+            suffixes = {"/".join(parts[i:]) for i in range(len(parts))}
+            return suffixes | {s[:-3] for s in suffixes if s.endswith(".md")}
 
-        old_full, old_leaf = names(old_path)
-        new_full, new_leaf = names(new_path)
-        broken = (old_full | old_leaf) - new_full - new_leaf
+        broken = names(old_path) - names(new_path)
         with self._lock:
             return sorted({note for key in broken for note in self._backlinks.get(key, ())})
 

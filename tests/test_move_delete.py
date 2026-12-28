@@ -157,6 +157,14 @@ def test_move_reports_only_the_links_it_breaks(writable):
     assert renamed["linksToUpdate"] == ["by_name.md"]
 
 
+def test_move_reports_partial_path_links(writable):
+    idx = writable({"Work/2025/a.md": "a", "n.md": "[[2025/a]]", "ext.md": "[[2025/a.md]]"})
+    kept = c.move_file("Work/2025/a.md", "Archive/2025/a.md", index=idx)
+    assert kept["linksToUpdate"] == []
+    broken = c.move_file("Archive/2025/a.md", "Archive/a.md", index=idx)
+    assert broken["linksToUpdate"] == ["ext.md", "n.md"]
+
+
 def test_move_reports_embeds_of_a_renamed_attachment(writable, tmp_path):
     idx = writable({"n.md": "![[pic.png]]"})
     (tmp_path / "pic.png").write_bytes(b"png")
@@ -225,6 +233,38 @@ def test_case_only_rename(writable, tmp_path):
     assert idx.get_all_notes() == {"Dir/Note.md"}
 
 
+def case_insensitive(root):
+    (root / "CaseProbe").touch()
+    try:
+        return (root / "caseprobe").exists()
+    finally:
+        (root / "CaseProbe").unlink()
+
+
+def test_case_only_rename_does_not_hide_a_leftover_hard_link(writable, tmp_path):
+    # An interrupted move leaves both names on one inode, where rename(2)
+    # reports success without doing anything.
+    if case_insensitive(tmp_path):
+        pytest.skip("needs a case-sensitive filesystem")
+    idx = writable({"Dir/note.md": "x"})
+    os.link(tmp_path / "Dir/note.md", tmp_path / "Dir/Note.md")
+    with pytest.raises(c.Problem, match="already exists"):
+        c.move_file("Dir/note.md", "Dir/Note.md", index=idx)
+    assert files(tmp_path) == ["Dir/Note.md", "Dir/note.md"]
+    assert "Dir/note.md" in idx.get_all_notes()
+
+
+@pytest.mark.parametrize("target", ["dir/note.md", "dir/Note.md", "dir/other.md"])
+def test_move_rejects_a_folder_named_in_another_case(writable, tmp_path, target):
+    if not case_insensitive(tmp_path):
+        pytest.skip("needs a case-insensitive filesystem")
+    idx = writable({"Dir/note.md": "x"})
+    with pytest.raises(ValueError, match="letter case"):
+        c.move_file("Dir/note.md", target, index=idx)
+    assert files(tmp_path) == ["Dir/note.md"]
+    assert idx.get_all_notes() == {"Dir/note.md"}
+
+
 # ── separate mounts and concurrent changes ───────────────────────────────
 
 
@@ -283,3 +323,52 @@ def test_failed_removal_leaves_only_the_original(writable, tmp_path, monkeypatch
     with pytest.raises(OSError, match="I/O error"):
         c.move_file("a.md", "b.md")
     assert files(tmp_path) == ["a.md"]
+
+
+def test_concurrent_creation_of_trash(writable, tmp_path, monkeypatch):
+    writable({"a.md": "x"})
+    real_mkdir = os.mkdir
+
+    def mkdir(path, *args, **kwargs):
+        if path == ".trash":
+            real_mkdir(path, *args, **kwargs)  # another delete got there first
+        return real_mkdir(path, *args, **kwargs)
+
+    monkeypatch.setattr(fs, "_require_secure_platform", lambda: None)
+    monkeypatch.setattr(fs.os, "mkdir", mkdir)
+    assert c.delete_file("a.md", revision("a.md"))["trashPath"] == ".trash/a.md"
+
+
+def test_cross_mount_name_clash_is_found_before_copying(
+    writable, tmp_path, separate_mounts, monkeypatch
+):
+    writable({"One/a.md": "a", "Two/a.md": "b", ".trash/a.md": "old"})
+    current = revision("One/a.md")
+    written = []
+    real_write = fs._write_all
+    monkeypatch.setattr(
+        fs, "_write_all", lambda fd, data: written.append(data) or real_write(fd, data)
+    )
+    with pytest.raises(c.Problem, match="already exists"):
+        c.move_file("One/a.md", "Two/a.md")
+    assert written == []
+    c.delete_file("One/a.md", current)
+    assert written == [b"a"]
+
+
+def test_source_swapped_for_a_fifo_during_a_cross_mount_move(
+    writable, tmp_path, separate_mounts, monkeypatch
+):
+    writable({"One/a.md": "", "Two/x.md": "x"})
+    real_copy = fs._copy_file
+
+    def swap_then_copy(*args):
+        (tmp_path / "One/a.md").unlink()
+        os.mkfifo(tmp_path / "One/a.md")
+        real_copy(*args)
+
+    monkeypatch.setattr(fs, "_copy_file", swap_then_copy)
+    with pytest.raises(IsADirectoryError):
+        c.move_file("One/a.md", "Two/a.md")
+    assert (tmp_path / "One/a.md").is_fifo()
+    assert files(tmp_path) == ["Two/x.md"]

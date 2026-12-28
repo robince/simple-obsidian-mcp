@@ -276,6 +276,10 @@ def _copy_file(
     revision: FileRevision,
 ) -> None:
     """Copy across mounts (including nested bind mounts), verified and create-only."""
+    # Avoid copying a large file only to reject it. The link below still decides.
+    with contextlib.suppress(FileNotFoundError):
+        _stat_at(dst_parent, dst_leaf)
+        raise FileExistsError(errno.EEXIST, "Target already exists", dst_leaf)
     tmp_name = f".obsidian-mcp-tmp-{uuid.uuid4().hex}"
     src_fd = os.open(src_leaf, _file_flags(), dir_fd=src_parent)
     try:
@@ -911,7 +915,9 @@ class VaultStorage:
             try:
                 trash_fd = os.open(".trash", _dir_flags(), dir_fd=root_fd)
             except FileNotFoundError:
-                os.mkdir(".trash", 0o700, dir_fd=root_fd)
+                # Another delete may create it at the same moment.
+                with contextlib.suppress(FileExistsError):
+                    os.mkdir(".trash", 0o700, dir_fd=root_fd)
                 trash_fd = os.open(".trash", _dir_flags(), dir_fd=root_fd)
             try:
                 yield trash_fd
@@ -929,16 +935,30 @@ class VaultStorage:
         with _opened_parent(self.policy.root, source.relative) as (src_parent, src_leaf):
             revision = _checked_revision(src_parent, src_leaf, source.relative, expected_revision)
             with self._opened_write_parent(destination) as (dst_parent, dst_leaf):
-                if source.relative.casefold() == destination.relative.casefold() and _same_file(
-                    src_parent, src_leaf, dst_parent, dst_leaf
+                src_dir = source.relative.rpartition("/")[0]
+                dst_dir = destination.relative.rpartition("/")[0]
+                if (
+                    src_dir != dst_dir
+                    and src_dir.casefold() == dst_dir.casefold()
+                    and os.path.samestat(os.fstat(src_parent), os.fstat(dst_parent))
+                ):
+                    # The folder would keep its name on disk while the caller,
+                    # log and index were told the new one.
+                    raise VaultPathError(
+                        f"newPath changes only the letter case of folder {src_dir!r}; "
+                        "folders cannot be renamed"
+                    )
+                if (
+                    src_leaf.casefold() == dst_leaf.casefold()
+                    and _same_file(src_parent, src_leaf, dst_parent, dst_leaf)
+                    and dst_leaf not in os.listdir(dst_parent)
                 ):
                     # A case-only rename on a case-insensitive filesystem: the
-                    # destination "exists" only because it is the source.
-                    if src_leaf == dst_leaf:
-                        raise VaultPathError(
-                            "Only the letter case of a folder differs; folders cannot be renamed"
-                        )
+                    # destination "exists" only because it is the source. A real
+                    # second entry (a hard link left by an interrupted move) must
+                    # not get here, because rename(2) would silently do nothing.
                     os.rename(src_leaf, dst_leaf, src_dir_fd=src_parent, dst_dir_fd=dst_parent)
+                    os.fsync(dst_parent)
                 else:
                     try:
                         _relocate_file(

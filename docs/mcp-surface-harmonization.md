@@ -67,7 +67,8 @@ blindly retry appends after a conflict or lost response.
   `{path, previousPath, revision, linksToUpdate}`. It takes one note or visible
   non-Markdown file, creates permitted parents, never overwrites, and requires the
   same extension. Links are not rewritten. `linksToUpdate` lists indexed notes whose
-  wikilinks use the old path, or the old filename when that changed; Markdown-style
+  wikilinks use the old path, any trailing part of it, or the old filename, where the
+  new path no longer matches; Markdown-style
   `[text](path)` links are not indexed and so not reported.
 - `delete_file(path, expectedRevision?, vault?)` returns `{path, trashPath}`. The file
   goes to the vault-root `.trash/`, with a suffix added if that name is taken.
