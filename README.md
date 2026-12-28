@@ -97,7 +97,9 @@ descendants. An entry without a trailing slash grants or denies only the exact
 path. For compatibility, native configuration still permits unrestricted
 writes when both `READ_ONLY=false` and `WRITE_PATHS` is empty; choose that
 combination explicitly, not as a network default. Use a case-sensitive
-filesystem for authoritative path scopes.
+filesystem for authoritative path scopes. Deny rules ignore upper and lower case
+and the way accented letters are encoded, because macOS treats such names as the
+same file. Allow rules match only the exact spelling.
 
 > **Docker upgrade note:** this Compose configuration now defaults
 > `READ_ONLY=true`, while a native `Config` invocation retains its historical
