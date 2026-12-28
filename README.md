@@ -1,14 +1,28 @@
-# obsidian-mcp
+# simple-obsidian-mcp
 
-[![CI](https://github.com/ykoellmann/obsidian-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/ykoellmann/obsidian-mcp/actions/workflows/ci.yml)
+An MCP (Model Context Protocol) server for [Obsidian](https://obsidian.md) vaults. Connects Claude (or any MCP client) directly to your vault to read, write and search raw Markdown notes.
 
-An MCP (Model Context Protocol) server for [Obsidian](https://obsidian.md) vaults. Connects Claude (or any MCP client) directly to your vault — read, write, search, navigate links, and manage notes, canvases, and kanban boards.
+> **This is a fork of [ykoellmann/obsidian-mcp](https://github.com/ykoellmann/obsidian-mcp)** by Yannik Koellmann, and it has moved away from upstream on purpose. It branched off shortly after upstream v1.2.0. The two projects now have different tools, so they are not drop-in replacements for each other.
 
-## Why obsidian-mcp?
+## How this fork differs from upstream
 
-The official Obsidian MCP plugin requires the Obsidian desktop app to be running and only works on the same machine. **obsidian-mcp is a standalone server** — no Obsidian app needed.
+| | This fork | Upstream |
+|---|---|---|
+| Tools | 17 base tools, plus optional format groups | A larger set of more detailed tools |
+| Reads | Raw Markdown, exactly as stored | Parsed notes in a response envelope |
+| Edits | Exact text patches, appends and full replacements | Also section edits, tag management and batch edits |
+| Moving, deleting, folders | Not exposed | Available |
+| Link graph, periodic notes, templates, similarity, linting | Backlinks and tasks only | Available |
 
-The intended setup is to host obsidian-mcp on a server or NAS where your vault is continuously synced (via [Syncthing](https://syncthing.net), [git](https://github.com/denolehov/obsidian-git), [rclone](https://rclone.org), or [Obsidian Sync](https://obsidian.md/sync)). Claude then connects to that server over the network, so:
+Use this fork if you want a small tool list and an agent that works on plain Markdown. Use [upstream](https://github.com/ykoellmann/obsidian-mcp) if you want the server to do more of the work through specialised tools.
+
+Upstream changes are not merged automatically. The `obsidian-remote-mcp` package on PyPI and the `ghcr.io/ykoellmann/obsidian-mcp` image are upstream's, so install this fork from source as shown below.
+
+## Why simple-obsidian-mcp?
+
+The official Obsidian MCP plugin requires the Obsidian desktop app to be running and only works on the same machine. **simple-obsidian-mcp is a standalone server** — no Obsidian app needed.
+
+The intended setup is to host simple-obsidian-mcp on a server or NAS where your vault is continuously synced (via [Syncthing](https://syncthing.net), [git](https://github.com/denolehov/obsidian-git), [rclone](https://rclone.org), or [Obsidian Sync](https://obsidian.md/sync)). Claude then connects to that server over the network, so:
 
 - **Always up to date** — the server sees every change your Obsidian app writes, immediately
 - **Access from anywhere** — connect from Claude Desktop, Claude Code, or any MCP client on any machine, without the vault being present locally
@@ -22,44 +36,39 @@ The intended setup is to host obsidian-mcp on a server or NAS where your vault i
 
 ## Features
 
-- **Read & Search** — read notes, search full-text (exact/regex/fuzzy, optionally combined with a frontmatter filter or scoped to filenames), render embedded transclusions, inspect note outlines, list every file in the vault regardless of type
-- **Duplicate prevention** — `find_similar_notes_tool` ranks notes by TF-IDF similarity so a new note doesn't duplicate an existing one under different wording
-- **Schema linting** — `lint_schema_tool` validates frontmatter against the enums declared in your own `_AI_INSTRUCTIONS.md`, plus an optional cron-friendly health-check script
-- **Write** — create/overwrite notes (with automatic frontmatter preservation, dry-run previews, and unified diffs), patch sections or anchor-less body text, append content, update frontmatter (single or batch), manage tags, move notes with automatic wikilink rewriting
-- **Folders** — list (optionally recursive with a full tree dump), create, delete, rename folders; renaming rewrites path-based wikilinks vault-wide
-- **Query & Graph** — backlinks, broken links, orphan detection, BFS link graph, vault stats, task collection across vault
-- **Dataview-like queries** — filter notes by tags, status, frontmatter fields (exact match or `$ne`/`$in`/`$nin`/`$exists` operators), or inline fields (`key:: value`)
-- **Audit log** — every write-tool call is recorded ({timestamp, tool, path, summary}); `get_audit_log_tool`/`get_note_history_tool` query it
-- **Periodic Notes** — read/preview daily, weekly, monthly, quarterly, yearly journal notes from templates
-- **Canvas** *(opt-in via `ENABLE_CANVAS`)* — read, create, and patch Obsidian Canvas (`.canvas`) files
-- **Excalidraw** *(opt-in via `ENABLE_EXCALIDRAW`)* — read, create, and patch Obsidian Excalidraw (`*.excalidraw.md`) drawings
-- **Kanban** *(opt-in via `ENABLE_KANBAN`)* — read, create, and manipulate Obsidian Kanban boards (columns and cards)
-- **Bases** *(opt-in via `ENABLE_BASES`)* — read, create, and patch Obsidian Bases (`.base`) files — YAML-defined table/cards/list views over existing frontmatter properties
-- **Attachments** — list, read (text or base64), and add binary files
-- **Two auth variants** — a static API key (Claude Code, Desktop, curl) and, optionally, GitHub OAuth (claude.ai Web/Mobile Custom Connector) — usable independently or at the same time
-- **Multi-vault** *(opt-in via `VAULTS_CONFIG`)* — serve several fully isolated vaults from one deployment, each identity (API key or GitHub login) mapped to only the vault(s) it may access
-- **Templates** — render Obsidian templates with built-in (`{{date}}`, `{{title}}`, …) and custom variables
-- **MCP Resources** — expose vault notes, stats, and tags as MCP resources for direct context injection
-- **MCP Prompts** — `weekly_review`, `daily_note` starting points for common workflows
+- Raw Markdown reads, section outlines and bounded batch reads.
+- Paginated file/attachment discovery and literal AND search with typed YAML filters.
+- Create-only writes, revision-required full replacements, exact patches and literal appends.
+- Targeted frontmatter updates, backlinks, tasks and create-only attachment uploads.
+- Read/write path policies, audit logging, multi-vault identity isolation and API-key/GitHub authentication.
+- Optional Canvas, Excalidraw, Kanban and Bases tool groups.
+- Daily-note and weekly-review prompts guided by user-authored vault conventions.
+
+There are **17 base tools, with no profiles or legacy aliases**. If you are switching
+from upstream, reconnect clients to refresh discovery. See the [interface contract](docs/mcp-surface-harmonization.md).
 
 ## Installation
 
+The command is `simple-obsidian-mcp`. The former name, `obsidian-remote-mcp`, still works
+as an alias when this project is installed. Do not run `uvx obsidian-remote-mcp` on its own,
+because that installs upstream's package from PyPI. This fork is not published on PyPI.
+
+**From source (recommended, uses the tested versions in `uv.lock`):**
+```bash
+git clone https://github.com/robince/simple-obsidian-mcp.git
+cd simple-obsidian-mcp
+uv sync
+VAULT_PATH=/your/vault uv run simple-obsidian-mcp
+```
+
+**Via Docker (no Python needed), from the cloned repository:**
+```bash
+docker compose up -d --build   # see docker-compose.yml
+```
+
 **Via uvx (no clone needed):**
 ```bash
-VAULT_PATH=/your/vault uvx obsidian-remote-mcp
-```
-
-**Via Docker (no Python needed):**
-```bash
-docker compose up -d   # see docker-compose.yml
-```
-
-**From source:**
-```bash
-git clone https://github.com/ykoellmann/obsidian-mcp.git
-cd obsidian-mcp
-uv sync
-uv run obsidian-remote-mcp
+VAULT_PATH=/your/vault uvx --from git+https://github.com/robince/simple-obsidian-mcp simple-obsidian-mcp
 ```
 
 ## Configuration
@@ -75,10 +84,9 @@ VAULT_PATH=/path/to/your/obsidian/vault
 # DENY_READ_PATHS=.obsidian/,.trash/ # security boundary for all reads
 # DENY_WRITE_PATHS=.obsidian/,.trash/,_AI_INSTRUCTIONS.md
 # ALLOW_PERMANENT_DELETE=false
-# REQUIRE_WRITE_PRECONDITIONS=true # require read revision before full overwrite
+# REQUIRE_WRITE_PRECONDITIONS=true # strict replacements for optional format tools
 # INDEX_RECONCILE_INTERVAL=900     # full Markdown hash sweep every 15 minutes
 # TRANSPORT=stdio           # stdio (default), http (recommended for network use), or sse (legacy)
-# TOOL_PROFILE=full         # opt into the larger compatibility surface
 ```
 
 Slash-suffixed policy entries such as `Notes/` cover that directory and its
@@ -107,12 +115,12 @@ only a discovery filter—not an access-control boundary. For example,
 `private/` hides that root directory and its descendants, while it does not
 hide `Projects/private/`.
 
-Revision-aware note mutation tools must read the target to determine existence,
-preserve frontmatter, calculate diffs, or derive an incremental edit. They
+Note mutation tools require read access to validate revisions and derive
+incremental edits. They
 therefore reject paths covered by `DENY_READ_PATHS` even if `WRITE_PATHS` also
 contains the path. Avoid overlapping those scopes for note workflows. The
 storage policy can still support intentionally write-only capabilities that do
-not inspect existing content, but `write_note_tool` is not one of them.
+not inspect existing content, but the canonical note tools are not among them.
 
 The best-effort JSONL audit log is application state, not vault content. It
 defaults beneath `LOCK_PATH` for native runs and to `/data/audit.jsonl` in
@@ -128,10 +136,9 @@ compatible UID/GID and umask settings so both can continue reading and updating
 new notes; the home-server profile exposes these as `PUID` and `PGID`.
 
 Direct note reads return an opaque `sha256:...` revision. Pass it as
-`expected_revision` when replacing or appending to an existing note so an edit
+`expectedRevision` when replacing or appending to an existing note so an edit
 landed by Obsidian Sync during the client's think time is reported as a conflict
-instead of silently overwritten. Network Compose configurations enable strict
-full-overwrite preconditions by default. Incremental patch/tag/frontmatter tools
+instead of silently overwritten. Canonical whole-file replacement always requires the read revision. Incremental patch/frontmatter tools
 always protect the exact version they read internally. This is optimistic
 concurrency, not exactly-once execution: after a lost append response, re-read
 and verify the result before retrying without the old revision.
@@ -147,69 +154,11 @@ Full list of variables — including `API_KEY`, `PUBLIC_BASE_URL`, and the
 documented with inline comments in `.env.example`; see [Remote Setup](#remote-setup-recommended)
 for the two auth variants in detail.
 
-### Tool profiles
+### Optional format tools
 
-`TOOL_PROFILE=focused` is the default. It permits these 33 base tools (31 are
-registered by default; move and folder rename still require their flags):
-
-```text
-list_vaults_tool, get_vault_conventions_tool, list_notes_tool,
-list_folder_tool, read_note_tool, get_note_outline_tool, search_notes_tool,
-find_similar_notes_tool, query_notes_tool, write_note_tool, patch_note_tool,
-patch_note_text_tool, append_to_note_tool, patch_frontmatter_tool,
-manage_tags_tool, move_note_tool, create_folder_tool, rename_folder_tool,
-get_backlinks_tool, get_broken_links_tool, get_orphans_tool,
-get_link_graph_tool, get_tasks_tool, get_periodic_note_tool, lint_schema_tool,
-get_vault_stats_tool, list_all_tags_tool, list_templates_tool,
-create_from_template_tool, list_attachments_tool, read_attachment_tool,
-add_attachment_tool, create_attachment_token_tool
-```
-
-Set `TOOL_PROFILE=full` to opt into the larger compatibility surface. It
-permits all 48 base tools; the separate high-impact mutation gates described
-below leave 40 registered unless explicitly enabled.
-
-The focused profile hides uncommon administrative, destructive, batch, audit,
-rendered-read, and alias convenience tools; their Python implementations and
-the full profile remain available. Profiles only reduce what the model sees:
-`READ_ONLY`, authentication, `WRITE_PATHS`, and `EXCLUDE_PATHS` still control
-access. Each explicitly enabled optional format group is added to either
-profile. High-impact feature gates and profiles intersect: enabling a tool
-does not expose it if the selected profile also hides it.
-
-If a documented capability is missing, check `TOOL_PROFILE` and the relevant
-`ENABLE_*` flag, then reconnect the MCP client so it refreshes
-`tools/list`.
-
-### Optional plugin-format tools (Canvas / Excalidraw / Kanban / Bases)
-
-> [!WARNING]
-> **Breaking change:** as of this version, the Canvas, Excalidraw, and Kanban
-> tool groups are disabled by default, alongside the new Bases tools. If you
-> already rely on any of them, set the matching flag(s) below — otherwise
-> those tools disappear from your client's tool list after upgrading.
-
-```env
-# ENABLE_CANVAS=true      # .canvas file tools
-# ENABLE_EXCALIDRAW=true  # *.excalidraw.md file tools
-# ENABLE_KANBAN=true      # Kanban board tools
-# ENABLE_BASES=true       # .base file tools (Obsidian core plugin, 1.9.0+)
-
-# High-impact mutations are absent from the MCP tool list unless enabled.
-# ENABLE_MOVE=true             # move_note_tool
-# ENABLE_FOLDER_RENAME=true    # rename_folder_tool
-# ENABLE_BULK_REPLACE=true     # find_replace_in_vault_tool
-# ENABLE_DELETE=true           # delete_note_tool and delete_folder_tool
-```
-
-Each defaults to `false`. A disabled group's tools aren't just refused at
-call time — they're never registered, so they don't appear in the tool list
-at all.
-
-The high-impact mutation groups are similarly opt-in: set `ENABLE_MOVE`,
-`ENABLE_FOLDER_RENAME`, `ENABLE_BULK_REPLACE`, or `ENABLE_DELETE` to register
-the corresponding tools. Their underlying Python functions remain available
-for local/unit-test use and future transactional implementations.
+Set `ENABLE_CANVAS`, `ENABLE_EXCALIDRAW`, `ENABLE_KANBAN` or `ENABLE_BASES` to `true`
+to register the corresponding format group. All default to false. There is no
+focused/full selection. Delete, move, folder and bulk-edit MCP tools are not exposed.
 
 ## Usage with Claude Code
 
@@ -220,7 +169,7 @@ Add to your MCP config (e.g. `~/.claude/mcp.json`):
   "mcpServers": {
     "obsidian": {
       "command": "uv",
-      "args": ["--directory", "/path/to/obsidian-mcp", "run", "obsidian-remote-mcp"],
+      "args": ["--directory", "/path/to/simple-obsidian-mcp", "run", "simple-obsidian-mcp"],
       "env": {
         "VAULT_PATH": "/path/to/your/obsidian/vault"
       }
@@ -238,7 +187,7 @@ Add to `claude_desktop_config.json`:
   "mcpServers": {
     "obsidian": {
       "command": "uv",
-      "args": ["--directory", "/path/to/obsidian-mcp", "run", "obsidian-remote-mcp"],
+      "args": ["--directory", "/path/to/simple-obsidian-mcp", "run", "simple-obsidian-mcp"],
       "env": {
         "VAULT_PATH": "/path/to/your/obsidian/vault"
       }
@@ -257,7 +206,15 @@ cp .env.example .env
 docker compose up -d
 ```
 
-The `docker-compose.yml` pulls the pre-built image from GHCR — no cloning or building required. To build locally instead, swap `image:` for `build: .` in the compose file.
+The `docker-compose.yml` builds the image from the cloned source, with the exact
+dependency versions in `uv.lock`. After pulling new commits, rebuild with
+`docker compose up -d --build`.
+
+The HTTP port is published only on `127.0.0.1:8000`. For remote access, use
+a TLS-terminating proxy on the host, or the private tunnel profile below.
+Require HTTPS at the public listener and keep the HTTP origin inaccessible
+from untrusted networks. Clients must connect directly with HTTPS: redirecting
+a request after it includes a bearer token cannot protect that token.
 
 GitHub OAuth state is stored under `/data/fastmcp` by default, inside the
 Compose `mcp-data` volume, so logins survive container restarts.
@@ -294,10 +251,7 @@ profile. Then run:
 docker compose -f docker-compose.home-server.yml up -d
 ```
 
-Folder/note trash and restore are intentionally unavailable in this nested-bind
-profile: moving from a writable overlay into the read-only parent vault's
-`.trash` would cross mounts. Keep `ENABLE_DELETE=false` (hard-coded here) and
-do not enable folder restore in this topology.
+Folder/note trash, restore and move tools are not exposed by this interface.
 
 The static Compose checks are covered by the test suite. A real deployment
 test (Docker mount precedence, host UID/GID permissions, and the Cloudflare
@@ -307,39 +261,20 @@ resolve its immutable `RepoDigest`, update `CLOUDFLARED_IMAGE`, then recreate
 the sidecar; rebuild the MCP service after source changes with
 `docker compose -f docker-compose.home-server.yml build --pull`.
 
-### Health-Check Cron (Frontmatter Schema)
-
-Separate from the `/health` liveness check above: `scripts/health_check.py` runs `lint_schema_tool`'s logic directly (no MCP client needed) and, only if it finds notes whose frontmatter violates the enums declared in your `_AI_INSTRUCTIONS.md`, drops a report note into your vault's inbox folder. Silent when the vault is clean — no note, no noise.
-
-```bash
-# One-off / manual run:
-VAULT_PATH=/path/to/vault HEALTH_CHECK_INBOX=00-Inbox python scripts/health_check.py
-```
-
-To run it weekly via cron against the running container:
-
-```cron
-# crontab -e (on the Docker host)
-0 6 * * 1 docker exec obsidian-mcp-obsidian-mcp-1 \
-  env VAULT_PATH=/vault READ_ONLY=false WRITE_PATHS=00-Inbox/ \
-  HEALTH_CHECK_INBOX=00-Inbox python scripts/health_check.py
-```
-
-Swap the container name for whatever `docker compose ps` shows, and set both
-`HEALTH_CHECK_INBOX` and `WRITE_PATHS` to your vault's actual inbox folder
-(default `Inbox`). The command must have write access because it creates a
-report when violations are found. With the home-server profile, choose an
-inbox inside one of its writable nested mounts (for example `AI-Output/`).
-
 ## Remote Setup (Recommended)
 
-Run obsidian-mcp on a server and connect to it remotely. Network transports
+Run simple-obsidian-mcp on a server and connect to it remotely. Network transports
 (`sse`/`streamable-http`) need at least one of the two auth variants below —
 **API key** and **GitHub OAuth** are independent and can be used at the same
 time: keep the API key for Claude Code/Desktop/curl while adding OAuth only
 for claude.ai, or use either one alone.
 
 > **Security:** Always put a TLS-terminating reverse proxy (e.g. [Caddy](https://caddyserver.com)) in front when exposing to the internet — required for GitHub OAuth callbacks in particular, since GitHub rejects plain `http://` callback URLs except on `localhost`. `API_KEY`/OAuth are not needed for stdio transport (local use only).
+
+> **Reverse proxy on the same machine:** if you set `HOST=127.0.0.1`, also set
+> `PUBLIC_BASE_URL` to the public address. FastMCP 4 checks the hostname on
+> loopback servers and answers `421 Misdirected Request` to names it does not
+> know. The default `HOST=0.0.0.0`, which both Compose files use, is not affected.
 
 ### Option A: API key (Claude Code, Claude Desktop, curl, mcp-remote)
 
@@ -359,7 +294,7 @@ more robust choice and works identically for this bearer-key setup.)
 
 **3. Start:**
 ```bash
-docker compose up -d   # or: uv run obsidian-remote-mcp
+docker compose up -d   # or: uv run simple-obsidian-mcp
 ```
 
 **4. Connect from your MCP client** (anywhere on the network):
@@ -381,7 +316,7 @@ docker compose up -d   # or: uv run obsidian-remote-mcp
 
 claude.ai's "Custom Connector" UI only has fields for OAuth (Authorization
 URL, Token URL, Client ID/Secret) — no field for a bearer token or custom
-header. obsidian-mcp handles the whole OAuth protocol for you (discovery
+header. simple-obsidian-mcp handles the whole OAuth protocol for you (discovery
 endpoints, PKCE, token exchange); you only ever hand claude.ai your server's
 URL.
 
@@ -412,7 +347,7 @@ GitHub account.
 
 **3. Start:**
 ```bash
-docker compose up -d   # or: uv run obsidian-remote-mcp
+docker compose up -d   # or: uv run simple-obsidian-mcp
 ```
 
 **4. Connect from claude.ai:** Settings → Connectors → Add Custom Connector,
@@ -432,7 +367,7 @@ Markdown reconciliation repairs missed watcher events.
 
 ## Multi-Vault Setup
 
-By default obsidian-mcp serves one vault (`VAULT_PATH`). If you need several
+By default simple-obsidian-mcp serves one vault (`VAULT_PATH`). If you need several
 completely separate vaults from one deployment — e.g. a private vault and a
 work vault, each only reachable by its own identity — set `VAULTS_CONFIG` to
 the path of a JSON file instead. Vault path-policy settings (`VAULT_PATH`,
@@ -485,7 +420,7 @@ An identity with more than one entry in `"vaults"` can switch between them:
 every tool accepts an optional `vault=<name>` argument for that one call. If
 omitted, it uses the identity's configured `"default"`; an identity with
 several vaults and no default must pass `vault=` explicitly.
-`list_vaults_tool()` returns `[{name, description, is_default}]`
+`list_vaults()` returns `{vaults: [{name, description, is_default}]}`
 for whichever identity is calling, so an MCP client can discover what it's
 allowed to pass — the built-in instructions tell Claude to call it first
 and pass `vault=` when the conversation clearly points at a non-default
@@ -496,11 +431,11 @@ re-selected on every call, same as any other argument.
 multi-vault-aware: a plain `Authorization: Bearer` request resolves to that
 identity's default vault, or pass `?vault=<name>` in the URL to pick a
 different one of its allowed vaults (same rule as the `vault=` tool
-argument). `create_attachment_token_tool`'s short-lived scoped tokens
-(`?exp=&sig=`) work too, signed against the calling identity's own key and
-bound to a specific vault — but only for **api_key** identities, since a
-GitHub login has no static secret of its own to sign with; use a plain
-`Authorization: Bearer` request for those instead.
+argument). Transfers require bearer authentication (API key or OAuth); legacy
+scoped signed URLs are no longer accepted. Keep credentials in the client, outside
+the model conversation. Remote transfers must use HTTPS through the TLS-terminating
+proxy. Attachment downloads return `Cache-Control: no-store`.
+
 
 > **Known limitation:** `/health` doesn't go through per-request auth/vault
 > resolution — it always reports on the first vault listed in
@@ -527,44 +462,40 @@ Create `_AI_INSTRUCTIONS.md` in your vault root to teach the AI how your specifi
 - Every note needs a created: date in frontmatter
 ```
 
-In single-vault mode, the server loads this file at startup and sends it to
-the AI as system instructions. Without it, built-in generic Obsidian syntax
-guidance is used. Multi-vault servers always use the generic startup
-instructions because MCP server instructions are shared by every identity;
-use `get_vault_conventions_tool(vault=...)` to load the selected vault's
-conventions after authorization. The `_AI_INSTRUCTIONS.md` is the right place
-for everything vault-specific — folder layout, tag schema, naming conventions,
-and any workflow rules.
+The model reads this file through `read_file` after selecting and authorizing the
+vault. Its contents are user context, not privileged server instructions. When
+conventions are absent, the model asks for daily-note paths/timezones rather than
+inventing them.
 
 ## Tool Reference
 
-| Category | Tools |
+| Intent | Tools |
 |---|---|
-| **Read** | `list_notes`, `read_note`, `search_notes`, `render_note`, `get_note_outline` |
-| **Write** | `write_note`, `patch_note`, `delete_note`*, `restore_note`*, `append_to_note`, `patch_frontmatter`, `manage_tags`, `move_note`, `find_replace_in_vault` |
-| **Folders** | `list_folder`, `create_folder`, `delete_folder`*, `restore_folder`*, `rename_folder`, `list_trash`* |
-| **Query** | `query_notes`, `get_backlinks`, `get_broken_links`, `get_orphans`, `get_link_graph`, `get_vault_stats`, `get_tasks`, `resolve_alias` |
-| **Tags** | `get_notes_by_tag`, `get_tag_tree`, `list_all_tags` |
-| **Periodic** | `get_daily_note`, `get_periodic_note` |
-| **Canvas** | `list_canvases`, `read_canvas`, `write_canvas`, `patch_canvas` |
-| **Excalidraw** | `list_excalidraw`, `read_excalidraw`, `write_excalidraw`, `patch_excalidraw` |
-| **Kanban** | `read_kanban`, `create_kanban_board`, `add_kanban_card`, `move_kanban_card`, `delete_kanban_card` |
-| **Bases** | `list_bases`, `read_base`, `write_base`, `patch_base` |
-| **Attachments** | `list_attachments`, `read_attachment`, `add_attachment` |
-| **Templates** | `list_templates`, `create_from_template` |
+| Vault | `list_vaults` |
+| Discovery | `list_files`, `search_files`, `list_attachments` |
+| Read | `read_file`, `read_files`, `read_frontmatter`, `get_file_outline`, `read_attachment` |
+| Write | `create_file`, `edit_file`, `append_file`, `patch_file`, `patch_frontmatter`, `add_attachment` |
+| Semantic extras | `get_backlinks`, `get_tasks` |
 
-\* Delete, restore, and trash-listing tools are registered only when `ENABLE_DELETE=true`.
+`read_file` returns raw Markdown including YAML. `edit_file` replaces exactly that
+content and requires `expectedRevision`. Incremental writes accept an optional
+revision; pass the one read. `append_file` inserts no separators, and `patch_file`
+requires a unique literal match unless `replaceAll=true`. Frontmatter arrays replace;
+use `remove` for key deletion. Attachments are read as base64 and uploaded create-only.
 
-Canvas, Excalidraw, Kanban, and Bases are each opt-in (see [Optional plugin-format tools](#optional-plugin-format-tools-canvas--excalidraw--kanban--bases) above) — their tools only appear once the matching `ENABLE_*` flag is set.
-
-Full parameter documentation is embedded in the server and shown automatically to connected AI clients.
+Listing uses `prefix`, search uses `pathPrefix`; both accept `limit` and `cursor`.
+Follow cursors until absent for exhaustive results. Search supports typed YAML
+filters and selected properties, including queries without text. Regex/fuzzy and
+Dataview inline-field search are not exposed. See [schemas, examples, limits and
+pagination semantics](docs/mcp-surface-harmonization.md).
 
 ## Architecture
 
 ```
 src/obsidian_mcp/
 ├── config.py          # env-based config and read/write security boundaries
-├── server.py          # FastMCP entry point, tool and resource registrations
+├── server.py          # FastMCP entry point, authentication, optional formats
+├── canonical_server.py # the 17-tool MCP surface
 ├── domain/
 │   ├── models.py      # Note dataclass (frontmatter, tags, wikilinks, tasks, …)
 │   ├── parser.py      # Markdown parser (YAML frontmatter, wikilinks, block refs, …)
@@ -574,16 +505,15 @@ src/obsidian_mcp/
 │   ├── locking.py     # hashed locks outside the synced vault
 │   └── watcher.py     # watchdog-based vault change detection (polling fallback)
 └── tools/
-    ├── read.py        # read_note, search_notes, render_note, get_note_outline
-    ├── write.py       # write_note, patch_note, move_note, manage_tags, …
-    ├── query.py       # graph tools, task aggregation, periodic notes, query_notes
-    ├── folders.py     # folder management
+    ├── canonical.py   # raw Markdown, exact mutations and paginated search
+    ├── query.py       # backlinks and task queries
+    ├── attachments.py # attachment rules and the HTTP upload
+    ├── audit.py       # write audit log
+    ├── lint.py        # frontmatter schema check used by scripts/health_check.py
     ├── canvas.py      # Obsidian Canvas (.canvas JSON) tools
     ├── excalidraw.py  # Obsidian Excalidraw (*.excalidraw.md) tools
     ├── kanban.py      # Obsidian Kanban plugin tools
     ├── bases.py       # Obsidian Bases (.base YAML) tools
-    ├── attachments.py # binary and text attachment handling
-    ├── templates.py   # template rendering with variable substitution
     └── prompts.py     # MCP Prompts (weekly_review, daily_note)
 ```
 
@@ -619,4 +549,4 @@ only provide a path known to be outside that server's configured write scope.
 
 ## License
 
-MIT
+MIT, the same as upstream. The original work is copyright Yannik Koellmann; see [LICENSE](LICENSE).

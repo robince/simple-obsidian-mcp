@@ -14,8 +14,8 @@ from obsidian_mcp.domain.models import PreconditionRequiredError, RevisionConfli
 from obsidian_mcp.storage.filesystem import SecureStorageError, VaultStorage
 from obsidian_mcp.storage.policy import ReadPermissionError, VaultAccessPolicy
 from obsidian_mcp.storage.watcher import VaultWatcher
-from obsidian_mcp.tools.read import read_note
-from obsidian_mcp.tools.write import append_to_note, write_note
+from obsidian_mcp.tools import canonical as c
+from obsidian_mcp.tools.canvas import write_canvas
 
 
 def _configured_storage(tmp_path, monkeypatch, *, strict: bool = False) -> VaultStorage:
@@ -55,24 +55,24 @@ def test_new_write_never_replaces_a_concurrent_create(tmp_path, monkeypatch):
 
 
 def test_strict_full_overwrite_requires_revision_but_create_does_not(tmp_path, monkeypatch):
-    (tmp_path / "existing.md").write_text("old")
+    (tmp_path / "existing.canvas").write_text("{}")
     _configured_storage(tmp_path, monkeypatch, strict=True)
 
     with pytest.raises(PreconditionRequiredError):
-        write_note("existing.md", "new")
-    created = write_note("created.md", "new")
+        write_canvas("existing.canvas")
+    created = write_canvas("created.canvas")
     assert created["revision"].startswith("sha256:")
 
 
 def test_append_retry_with_same_revision_conflicts(tmp_path, monkeypatch):
     (tmp_path / "memory.md").write_text("start\n")
     _configured_storage(tmp_path, monkeypatch)
-    initial = read_note("memory.md")["revision"]
+    initial = c.read_file("memory.md")["revision"]
 
-    result = append_to_note("memory.md", "finding", expected_revision=initial)
+    result = c.append_file("memory.md", "finding", expectedRevision=initial)
     assert result["revision"] != initial
     with pytest.raises(RevisionConflictError):
-        append_to_note("memory.md", "finding", expected_revision=initial)
+        c.append_file("memory.md", "finding", expectedRevision=initial)
     assert (tmp_path / "memory.md").read_text().count("finding") == 1
 
 
@@ -162,7 +162,7 @@ def test_revision_reads_reject_fifo_without_blocking(tmp_path):
         storage.revision("pipe.md")
 
 
-def test_write_note_explicitly_rejects_write_only_path(tmp_path, monkeypatch):
+def test_note_writes_reject_write_only_path(tmp_path, monkeypatch):
     (tmp_path / "drop").mkdir()
     monkeypatch.setenv("VAULT_PATH", str(tmp_path))
     monkeypatch.setenv("LOCK_PATH", str(tmp_path.parent / f"{tmp_path.name}-locks"))
@@ -170,8 +170,8 @@ def test_write_note_explicitly_rejects_write_only_path(tmp_path, monkeypatch):
     monkeypatch.setenv("DENY_READ_PATHS", "drop/")
     config_module._config = None
 
-    with pytest.raises(ReadPermissionError, match="write_note requires read access"):
-        write_note("drop/note.md", "content")
+    with pytest.raises(ReadPermissionError, match="denied"):
+        c.create_file("drop/note.md", "content")
     assert not (tmp_path / "drop" / "note.md").exists()
 
     # The central policy still permits a deliberately write-only primitive;
@@ -197,23 +197,26 @@ async def test_scripted_mcp_calls_return_revision_and_error_conflict(tmp_path, m
     _configured_storage(tmp_path, monkeypatch)
     index = VaultIndex(tmp_path)
     index.build()
-    monkeypatch.setattr(server, "_index", index)
+    monkeypatch.setattr(server, "_indices", {"default": index})
 
     async with Client(server.mcp) as client:
-        read_result = await client.call_tool("read_note_tool", {"path": "note.md"})
+        read_result = await client.call_tool("read_file", {"path": "note.md"})
         revision = read_result.data["revision"]
-        await client.call_tool(
-            "append_to_note_tool",
-            {"path": "note.md", "content": "second", "expected_revision": revision},
+        applied = await client.call_tool(
+            "append_file",
+            {"path": "note.md", "content": "second", "expectedRevision": revision},
         )
+        assert applied.is_error is False
+        assert applied.structured_content["revision"] != revision
+        assert (tmp_path / "note.md").read_text() == "firstsecond"
         conflict = await client.call_tool(
-            "append_to_note_tool",
-            {"path": "note.md", "content": "second", "expected_revision": revision},
+            "append_file",
+            {"path": "note.md", "content": "second", "expectedRevision": revision},
             raise_on_error=False,
         )
 
     assert conflict.is_error is True
-    assert conflict.structured_content["error"] == "revision_conflict"
+    assert conflict.structured_content["error"]["code"] == "revision_conflict"
 
 
 def test_create_only_probe_cleans_up(tmp_path):

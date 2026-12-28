@@ -188,3 +188,14 @@ def test_patch_base_missing_raises(vault_factory):
     vault_factory({})
     with pytest.raises(FileNotFoundError):
         patch_base("ghost.base", update_formulas={"a": "1"})
+
+
+def test_patch_base_does_not_alter_other_values(tmp_path, vault_factory):
+    vault_factory({})
+    (tmp_path / "a.base").write_text(
+        "formulas:\n  t: 12:30\nviews:\n  - type: table\n    name: 007\n"
+    )
+    patch_base("a.base", update_formulas={"u": "1"})
+    data = read_base("a.base")
+    assert data["formulas"] == {"t": "12:30", "u": "1"}
+    assert data["views"][0]["name"] == "007"

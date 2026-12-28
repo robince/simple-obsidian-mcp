@@ -19,7 +19,7 @@ import urllib.request
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-SERVER = Path(sys.executable).with_name("obsidian-remote-mcp")
+SERVER = Path(sys.executable).with_name("simple-obsidian-mcp")
 CLIENT = REPO_ROOT / "scripts" / "smoke_test_mcp.py"
 
 

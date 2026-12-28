@@ -13,11 +13,14 @@ fi
 sed -i.bak "s/^version = \".*\"/version = \"$VERSION\"/" pyproject.toml
 rm -f pyproject.toml.bak
 
-git add pyproject.toml
+# The Docker build installs with --locked, so uv.lock must have the new version.
+uv lock
+
+git add pyproject.toml uv.lock
 git commit -m "chore: release v$VERSION"
 git push origin main
 
 git tag "v$VERSION"
 git push origin "v$VERSION"
 
-echo "Released v$VERSION — pipeline running at https://github.com/ykoellmann/obsidian-mcp/actions"
+echo "Released v$VERSION — pipeline running at https://github.com/robince/simple-obsidian-mcp/actions"
