@@ -21,6 +21,18 @@ class IndexBuildingError(Exception):
     pass
 
 
+def _link_names(path: str) -> set[str]:
+    """Return every lowercase wikilink target that names the file at ``path``.
+
+    Obsidian accepts any trailing part of a path, so ``Work/2025/a.md`` can be
+    linked as ``a``, ``2025/a`` or ``Work/2025/a``, each with or without
+    ``.md``. Other file types always need their extension.
+    """
+    parts = path.lower().split("/")
+    suffixes = {"/".join(parts[i:]) for i in range(len(parts))}
+    return suffixes | {s[:-3] for s in suffixes if s.endswith(".md")}
+
+
 class VaultIndex:
     def __init__(
         self,
@@ -201,13 +213,14 @@ class VaultIndex:
             }
 
     def get_backlinks(self, note_path: str) -> list[str]:
+        """Return notes with a wikilink that can name ``note_path``.
+
+        A link that fits several files, such as a bare filename used in two
+        folders, is returned for each of them.
+        """
         self._assert_ready()
         with self._lock:
-            stem = Path(note_path).stem
-            path_lower = note_path.lower()
-            # Strip .md: covers [[Folder/Note]] style links stored as "folder/note"
-            path_no_ext = path_lower[:-3] if path_lower.endswith(".md") else path_lower
-            keys = {path_lower, path_no_ext, stem.lower()}
+            keys = _link_names(note_path)
             for alias_lower, real in self._alias_index.items():
                 if real == note_path:
                     keys.add(alias_lower)
@@ -219,18 +232,11 @@ class VaultIndex:
     def get_links_broken_by_move(self, old_path: str, new_path: str) -> list[str]:
         """Return notes whose wikilinks name ``old_path`` in a way the move invalidates.
 
-        Obsidian accepts any trailing part of a path, so ``Work/2025/a.md`` can
-        be linked as ``a``, ``2025/a`` or ``Work/2025/a``. Only forms that no
-        longer match are reported. Links by alias move with the note.
+        Only links that no longer match any trailing part of the new path are
+        reported. Links by alias move with the note.
         """
         self._assert_ready()
-
-        def names(path: str) -> set[str]:
-            parts = path.lower().split("/")
-            suffixes = {"/".join(parts[i:]) for i in range(len(parts))}
-            return suffixes | {s[:-3] for s in suffixes if s.endswith(".md")}
-
-        broken = names(old_path) - names(new_path)
+        broken = _link_names(old_path) - _link_names(new_path)
         with self._lock:
             return sorted({note for key in broken for note in self._backlinks.get(key, ())})
 

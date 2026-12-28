@@ -28,6 +28,67 @@ def test_backlinks_detected(tmp_path):
     assert "a.md" in idx.get_backlinks("b")
 
 
+def _index(root: Path, files: dict[str, str]) -> VaultIndex:
+    for name, text in files.items():
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+    idx = VaultIndex(root)
+    idx.build()
+    return idx
+
+
+def test_backlinks_by_any_trailing_part_of_the_path(tmp_path):
+    idx = _index(tmp_path, {
+        "Work/2025/a.md": "target",
+        "bare.md": "[[a]]",
+        "bare_ext.md": "[[a.md]]",
+        "partial.md": "[[2025/a]]",
+        "partial_ext.md": "[[2025/a.md]]",
+        "partial_case.md": "[[2025/A#Heading|shown]]",
+        "full.md": "[[Work/2025/a]]",
+        "full_ext.md": "[[Work/2025/a.md]]",
+        "folder.md": "[[2025]] and [[Work/2025]]",
+        "cut_name.md": "[[025/a]]",
+    })
+    assert idx.get_backlinks("Work/2025/a.md") == [
+        "bare.md",
+        "bare_ext.md",
+        "full.md",
+        "full_ext.md",
+        "partial.md",
+        "partial_case.md",
+        "partial_ext.md",
+    ]
+
+
+def test_partial_path_backlinks_need_the_same_folder(tmp_path):
+    idx = _index(tmp_path, {
+        "Work/2024/a.md": "",
+        "Work/2025/a.md": "",
+        "Old/2025/a.md": "",
+        "linker.md": "[[2025/a]]",
+    })
+    assert idx.get_backlinks("Work/2024/a.md") == []
+    # The link is ambiguous, so it is reported for both, as bare names are.
+    assert idx.get_backlinks("Work/2025/a.md") == ["linker.md"]
+    assert idx.get_backlinks("Old/2025/a.md") == ["linker.md"]
+
+
+def test_backlinks_of_an_attachment_need_its_extension(tmp_path):
+    idx = _index(tmp_path, {
+        "Work/img/pic.png": "",
+        "pic.md": "a note with the same stem",
+        "bare.md": "![[pic.png]]",
+        "partial.md": "![[img/pic.png|300]]",
+        "full.md": "![[Work/img/pic.png]]",
+        "other.md": "![[other/pic.png]]",
+        "note_link.md": "[[pic]]",
+    })
+    assert idx.get_backlinks("Work/img/pic.png") == ["bare.md", "full.md", "partial.md"]
+    assert idx.get_backlinks("pic.md") == ["note_link.md"]
+
+
 def test_tags_indexed(tmp_path):
     (tmp_path / "tagged.md").write_text("---\ntags: [project]\n---\nBody")
     idx = VaultIndex(tmp_path)
