@@ -48,7 +48,7 @@ services:
       # setup this file uses by default.
       - VAULTS_CONFIG=${VAULTS_CONFIG:-}
     volumes:
-      - ${HOST_VAULT_PATH}:/vault
+      - ${HOST_VAULT_PATH:?set HOST_VAULT_PATH in .env}:/vault
       # Keep application state and locks outside the synced vault.
       - mcp-data:/data
       # Multi-vault (see VAULTS_CONFIG above): mount the config file itself
