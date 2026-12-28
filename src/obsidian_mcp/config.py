@@ -375,6 +375,16 @@ def load_vaults_file(
                 overrides=tuple(overrides),
             )
         )
+    # Only the first matching entry applies to a request, so a repeated identity
+    # could silently lose its restrictions.
+    keys = [(identity.type, identity.value) for identity in identities]
+    for identity, key in zip(identities, keys, strict=True):
+        if identity.overrides and keys.count(key) > 1:
+            # Do not print the value, which can be an API key.
+            raise ConfigError(
+                f"An {identity.type} identity with policy overrides is listed more than once "
+                "in VAULTS_CONFIG"
+            )
     return vaults, tuple(identities)
 
 

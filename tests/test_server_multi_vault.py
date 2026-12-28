@@ -473,6 +473,8 @@ def test_main_builds_policy_aware_index_and_watcher_per_vault(tmp_path, monkeypa
     assert created_indices["a"].policy.read_paths == ("Memory/",)
     assert created_indices["b"].policy.root == (tmp_path / "b").resolve()
     assert created_indices["b"].policy.write_paths == ("Output/",)
+    # Every identity shares these, so no caller's override may narrow them.
+    assert not any(index.policy.apply_identity_overrides for index in created_indices.values())
     assert created_watchers["a"].policy is created_indices["a"].policy
     assert created_watchers["b"].policy is created_indices["b"].policy
     assert created_indices["a"].publish_ready is False

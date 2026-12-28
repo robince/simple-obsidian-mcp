@@ -397,7 +397,13 @@ class VaultAccessPolicy:
         candidate paths an index-backed tool is about to return.
         """
         path = relative.replace("\\", "/").strip("/")
-        policy = self.effective(identity)
+        return self._rules_permit_read(
+            path, self.effective(identity), allow_ancestor=allow_ancestor
+        )
+
+    def _rules_permit_read(
+        self, path: str, policy: EffectiveAccessPolicy, *, allow_ancestor: bool = False
+    ) -> bool:
         if policy.read_paths and not self._read_scope_allows(
             path, policy.read_paths, allow_ancestor=allow_ancestor
         ):
@@ -438,6 +444,13 @@ class VaultAccessPolicy:
             raise WritePermissionError(f"Write access denied for path {result.relative!r}")
         if self._denied(result.relative, policy.deny_write_paths):
             raise ProtectedPathError(f"Write access denied for protected path {result.relative!r}")
+        # Hiding a path from one identity also stops that identity changing it,
+        # for example by a blind attachment upload. Paths the vault's own rules
+        # hide from everyone can still be deliberately write-only.
+        if not self._rules_permit_read(result.relative, policy) and self._rules_permit_read(
+            result.relative, self._base
+        ):
+            raise WritePermissionError(f"Write access denied for path {result.relative!r}")
         return result
 
     def resolve_delete(
