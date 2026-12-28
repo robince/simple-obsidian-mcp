@@ -121,6 +121,12 @@ def test_directory_changes_find_protected_descendants_by_alias(tmp_path, alias):
         storage.move(alias, "elsewhere")
 
 
+@pytest.mark.parametrize("root", ["", "/"])
+def test_every_write_deny_rule_is_below_the_vault_root(tmp_path, root):
+    assert VaultAccessPolicy(tmp_path, deny_write_paths=["a/b.md"]).denies_write_below(root)
+    assert not VaultAccessPolicy(tmp_path).denies_write_below(root)
+
+
 def test_deny_read_is_not_bypassable_by_direct_name(tmp_path):
     (tmp_path / "private").mkdir()
     (tmp_path / "private" / "secret.md").write_text("secret")

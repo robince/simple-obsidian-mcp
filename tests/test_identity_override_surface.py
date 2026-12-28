@@ -286,6 +286,55 @@ def test_hidden_by_the_vault_itself_can_still_be_write_only(tmp_path):
     assert policy.can_write("Secret/x.png", identity=None)
 
 
+@pytest.mark.parametrize(
+    "rules",
+    [
+        {"deny_read_paths": ("Priv\u00e9/salaries/",)},
+        {"read_paths": ("Priv\u00e9/public/",)},
+    ],
+)
+@pytest.mark.parametrize("folder", ["Priv\u00e9", "Prive\u0301", "PRIV\u00c9"])
+def test_hidden_files_stay_protected_under_a_vault_allowlist(tmp_path, rules, folder):
+    """The vault's own read_paths match one spelling, but macOS opens them all."""
+    identity = cfg_mod.Identity(
+        "api_key", "k", ("main",), overrides=(("main", cfg_mod.PolicyOverride(**rules)),)
+    )
+    policy = VaultAccessPolicy(tmp_path, vault_name="main", read_paths=["Priv\u00e9/"])
+
+    assert not policy.can_write(f"{folder}/salaries/x.pdf", identity=identity)
+    assert policy.can_write("Priv\u00e9/public/x.pdf", identity=identity)
+
+
+@pytest.mark.parametrize(
+    "vaults",
+    [
+        "main",
+        [],
+        ["unknown"],
+        {"main": []},
+        {"main": {"read_only": "yes"}},
+        {"main": {"read_paths": []}},
+        {"main": {"write_paths": ["Other/"]}},
+        {"main": {"typo": True}},
+    ],
+)
+def test_config_errors_do_not_print_api_keys(tmp_path, vaults):
+    (tmp_path / "vault").mkdir()
+    config = tmp_path / "vaults.json"
+
+    def error_for(kind):
+        identity = {"type": kind, "value": "sensitive", "vaults": vaults}
+        vault = {"path": str(tmp_path / "vault"), "write_paths": ["Shared/"]}
+        config.write_text(json.dumps({"vaults": {"main": vault}, "identities": [identity]}))
+        with pytest.raises(ConfigError) as error:
+            load_vaults_file(str(config))
+        return str(error.value)
+
+    assert "sensitive" not in error_for("api_key")
+    assert "Identity 1 (api_key)" in error_for("api_key")
+    assert "'sensitive'" in error_for("github_login")  # a login name is not a secret
+
+
 @pytest.mark.parametrize("narrowed_first", [True, False])
 def test_repeated_identity_with_an_override_is_refused(tmp_path, narrowed_first):
     """Only one entry would apply, which could silently drop the override."""

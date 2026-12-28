@@ -387,9 +387,10 @@ class VaultAccessPolicy:
 
     def denies_write_below(self, directory: str) -> bool:
         """Does a write-deny rule name this directory or something inside it?"""
-        scope = directory.rstrip("/") + "/"
+        scope = directory.strip("/")
         return any(
-            self._matches(self.rule_path(rule), scope, aliases=True)
+            # Every rule is below the vault root, which has no name to match.
+            not scope or self._matches(self.rule_path(rule), scope + "/", aliases=True)
             for rule in self.deny_write_paths
         )
 
@@ -421,13 +422,7 @@ class VaultAccessPolicy:
         candidate paths an index-backed tool is about to return.
         """
         path = relative.replace("\\", "/").strip("/")
-        return self._rules_permit_read(
-            path, self.effective(identity), allow_ancestor=allow_ancestor
-        )
-
-    def _rules_permit_read(
-        self, path: str, policy: EffectiveAccessPolicy, *, allow_ancestor: bool = False
-    ) -> bool:
+        policy = self.effective(identity)
         if policy.read_paths and not self._read_scope_allows(
             path, policy.read_paths, allow_ancestor=allow_ancestor
         ):
@@ -469,10 +464,17 @@ class VaultAccessPolicy:
         if self._denied(result.relative, policy.deny_write_paths):
             raise ProtectedPathError(f"Write access denied for protected path {result.relative!r}")
         # Hiding a path from one identity also stops that identity changing it,
-        # for example by a blind attachment upload. Paths the vault's own rules
-        # hide from everyone can still be deliberately write-only.
-        if not self._rules_permit_read(result.relative, policy) and self._rules_permit_read(
-            result.relative, self._base
+        # for example by a blind attachment upload. Test the override's own rules
+        # and not the vault's: a path the vault denies to everyone can still be
+        # deliberately write-only, and the vault's allowlist matches only one
+        # spelling, so consulting it here would let an alias through.
+        override = self._override_for(identity)
+        if override is not None and (
+            self._denied(result.relative, override.deny_read_paths or ())
+            or (
+                override.read_paths
+                and not self._read_scope_allows(result.relative, override.read_paths)
+            )
         ):
             raise WritePermissionError(f"Write access denied for path {result.relative!r}")
         return result

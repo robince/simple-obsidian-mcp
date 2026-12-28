@@ -200,7 +200,7 @@ def _validate_override(
     vault: VaultEntry,
     override: PolicyOverride,
     *,
-    identity_value: str,
+    identity_label: str,
     global_read_only: bool,
 ) -> None:
     """Run one override through the merge helpers at load time.
@@ -219,7 +219,7 @@ def _validate_override(
         base.merged_with(override)
     except PolicyMergeError as exc:
         raise ConfigError(
-            f"Identity {identity_value!r} override for vault {vault.name!r}: {exc}"
+            f"{identity_label} override for vault {vault.name!r}: {exc}"
         ) from exc
 
 
@@ -304,7 +304,8 @@ def load_vaults_file(
         raise ConfigError("VAULTS_CONFIG must define at least one identity under 'identities'")
 
     identities: list[Identity] = []
-    for raw_identity in identities_raw:
+    labels: list[str] = []
+    for position, raw_identity in enumerate(identities_raw, start=1):
         if not isinstance(raw_identity, dict):
             raise ConfigError("Identity entries in VAULTS_CONFIG must be objects")
         identity_type = raw_identity.get("type")
@@ -318,6 +319,13 @@ def load_vaults_file(
             raise ConfigError("An identity entry in VAULTS_CONFIG is missing 'value'")
         if identity_type == "github_login":
             value = value.lower()
+        # Errors end up in logs, so an API key is named only by its position.
+        label = (
+            f"Identity {position} (api_key)"
+            if identity_type == "api_key"
+            else f"Identity {value!r}"
+        )
+        labels.append(label)
         raw_identity_vaults = raw_identity.get("vaults", [])
         overrides: list[tuple[str, PolicyOverride]] = []
         if isinstance(raw_identity_vaults, dict):
@@ -325,13 +333,13 @@ def load_vaults_file(
             # only narrow that vault's own policy — validated below.
             if not all(isinstance(key, str) for key in raw_identity_vaults):
                 raise ConfigError(
-                    f"Identity {value!r} 'vaults' object keys must be vault names"
+                    f"{label} 'vaults' object keys must be vault names"
                 )
             identity_vaults = tuple(raw_identity_vaults)
             for vault_name, raw_override in raw_identity_vaults.items():
                 override = _parse_policy_override(
                     raw_override,
-                    name=f"Identity {value!r} vault {vault_name!r}",
+                    name=f"{label} vault {vault_name!r}",
                 )
                 if not override.is_empty():
                     overrides.append((vault_name, override))
@@ -342,28 +350,28 @@ def load_vaults_file(
             identity_vaults = tuple(raw_identity_vaults)
         else:
             raise ConfigError(
-                f"Identity {value!r} 'vaults' must be a list of strings or an "
+                f"{label} 'vaults' must be a list of strings or an "
                 "object mapping vault names to policy overrides"
             )
         if not identity_vaults:
-            raise ConfigError(f"Identity {value!r} in VAULTS_CONFIG has no 'vaults'")
+            raise ConfigError(f"{label} in VAULTS_CONFIG has no 'vaults'")
         for vault_name in identity_vaults:
             if vault_name not in vaults:
                 raise ConfigError(
-                    f"Identity {value!r} references unknown vault {vault_name!r}"
+                    f"{label} references unknown vault {vault_name!r}"
                 )
         default = raw_identity.get("default")
         if default is None and len(identity_vaults) == 1:
             default = identity_vaults[0]
         if default is not None and default not in identity_vaults:
             raise ConfigError(
-                f"Identity {value!r} default vault {default!r} is not in its own 'vaults' list"
+                f"{label} default vault {default!r} is not in its own 'vaults' list"
             )
         for vault_name, override in overrides:
             _validate_override(
                 vaults[vault_name],
                 override,
-                identity_value=value,
+                identity_label=label,
                 global_read_only=global_read_only,
             )
         identities.append(
@@ -378,12 +386,10 @@ def load_vaults_file(
     # Only the first matching entry applies to a request, so a repeated identity
     # could silently lose its restrictions.
     keys = [(identity.type, identity.value) for identity in identities]
-    for identity, key in zip(identities, keys, strict=True):
+    for identity, key, label in zip(identities, keys, labels, strict=True):
         if identity.overrides and keys.count(key) > 1:
-            # Do not print the value, which can be an API key.
             raise ConfigError(
-                f"An {identity.type} identity with policy overrides is listed more than once "
-                "in VAULTS_CONFIG"
+                f"{label} has policy overrides but is listed more than once in VAULTS_CONFIG"
             )
     return vaults, tuple(identities)
 
