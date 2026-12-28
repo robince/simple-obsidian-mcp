@@ -215,6 +215,11 @@
       },
       "status": {
         "default": "open",
+        "enum": [
+          "open",
+          "done",
+          "all"
+        ],
         "type": "string"
       },
       "tag": {

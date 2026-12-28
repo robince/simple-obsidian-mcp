@@ -224,8 +224,9 @@ async def test_middleware_rejects_unmatched_identity(tmp_path, monkeypatch):
         return "should not be reached"
 
     middleware = VaultResolutionMiddleware()
-    with pytest.raises(PermissionError):
-        await middleware.on_call_tool(MiddlewareContext(message=object()), call_next)
+    result = await middleware.on_call_tool(MiddlewareContext(message=object()), call_next)
+    assert result.is_error
+    assert result.structured_content["error"]["code"] == "permission_denied"
 
 
 # ── _select_vault (Phase 2: explicit vault= switching) ──────────────────────
@@ -338,8 +339,10 @@ async def test_middleware_rejects_vault_argument_outside_allowed_set(tmp_path, m
 
     middleware = VaultResolutionMiddleware()
     context = MiddlewareContext(message=_FakeMessage(arguments={"vault": "monari"}))
-    with pytest.raises(PermissionError, match="does not have access"):
-        await middleware.on_call_tool(context, call_next)
+    result = await middleware.on_call_tool(context, call_next)
+    assert result.is_error
+    assert result.structured_content["error"]["code"] == "permission_denied"
+    assert "does not have access" in result.structured_content["error"]["message"]
 
 
 @pytest.mark.asyncio

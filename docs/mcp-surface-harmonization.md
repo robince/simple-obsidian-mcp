@@ -1,6 +1,6 @@
 # MCP surface harmonization
 
-This branch makes a clean interface break: one 17-tool base surface, no
+This fork makes a clean interface break from upstream: one 17-tool base surface, no
 focused/full profiles and no legacy MCP aliases. Reconnect clients after upgrading.
 The earlier default-surface proposal in TOOL_SURFACE_SIMPLIFICATION_PLAN.md is
 superseded. Optional Canvas, Excalidraw, Kanban and Bases groups remain opt-in.
@@ -50,7 +50,8 @@ when earlier large results do not fit. This is not a snapshot.
   `replaceAll=true`; no regex and no replacement escape processing.
 - `patch_frontmatter`: `updates` replaces values/arrays; `remove` explicitly
   deletes keys. Null remains a value. Body bytes and unrelated values survive;
-  YAML comments and formatting can normalize. Use exact patches when formatting matters.
+  Other keys keep their exact text. Changed keys are reformatted, so use exact
+  patches when that matters. Scalars follow YAML 1.2, as in Obsidian.
 
 Incremental mutations accept optional `expectedRevision`; instructions encourage
 using the revision actually read. All existing-file transformations re-read under

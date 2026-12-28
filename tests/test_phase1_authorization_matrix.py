@@ -4,41 +4,18 @@ from __future__ import annotations
 
 import base64
 
-import httpx
+import httpx2 as httpx
 import pytest
 
 import obsidian_mcp.config as cfg_mod
 from obsidian_mcp import server
 from obsidian_mcp.storage.policy import ReadPermissionError, WritePermissionError
-from obsidian_mcp.tools.attachments import (
-    add_attachment,
-    list_attachments,
-    read_attachment,
-)
+from obsidian_mcp.tools import canonical as c
+from obsidian_mcp.tools.attachments import write_attachment_bytes
 from obsidian_mcp.tools.bases import read_base, write_base
 from obsidian_mcp.tools.canvas import read_canvas, write_canvas
 from obsidian_mcp.tools.excalidraw import read_excalidraw, write_excalidraw
-from obsidian_mcp.tools.folders import (
-    create_folder,
-    delete_folder,
-    list_folder,
-    rename_folder,
-    restore_folder,
-)
 from obsidian_mcp.tools.kanban import create_kanban_board, read_kanban
-from obsidian_mcp.tools.read import get_note_outline, list_notes, read_note
-from obsidian_mcp.tools.templates import create_from_template
-from obsidian_mcp.tools.write import (
-    append_to_note,
-    delete_note,
-    find_replace_in_vault,
-    manage_tags,
-    move_note,
-    patch_frontmatter,
-    patch_note,
-    restore_note,
-    write_note,
-)
 
 
 def _configure_scoped_policy(monkeypatch, lock_path=None):
@@ -53,20 +30,13 @@ def _configure_scoped_policy(monkeypatch, lock_path=None):
 @pytest.mark.parametrize(
     ("name", "operation"),
     [
-        ("write_note", lambda: write_note("outside.md", "# changed")),
-        ("patch_note", lambda: patch_note("outside.md", "Heading", "changed")),
-        ("append_to_note", lambda: append_to_note("outside.md", "changed")),
-        ("patch_frontmatter", lambda: patch_frontmatter("outside.md", {"x": 1})),
-        ("manage_tags", lambda: manage_tags("outside.md", add=["private"])),
-        ("delete_note", lambda: delete_note("outside.md")),
-        ("restore_note", lambda: restore_note("missing.md", "outside.md")),
-        ("move_note", lambda: move_note("outside.md", "allowed/moved.md")),
-        ("create_from_template", lambda: create_from_template("allowed/template.md", "outside.md")),
-        ("create_folder", lambda: create_folder("outside-folder")),
-        ("delete_folder", lambda: delete_folder("outside-folder")),
-        ("rename_folder", lambda: rename_folder("outside-folder", "allowed/moved-folder")),
-        ("restore_folder", lambda: restore_folder("missing-folder", "outside-folder")),
-        ("add_attachment", lambda: add_attachment("outside.pdf", base64.b64encode(b"x").decode())),
+        ("create_file", lambda: c.create_file("outside-new.md", "# changed")),
+        ("edit_file", lambda: c.edit_file("outside.md", "changed", "sha256:" + "0" * 64)),
+        ("append_file", lambda: c.append_file("outside.md", "changed")),
+        ("patch_file", lambda: c.patch_file("outside.md", "Heading", "changed")),
+        ("patch_frontmatter", lambda: c.patch_frontmatter("outside.md", {"x": 1})),
+        ("add_attachment", lambda: c.add_attachment("outside.pdf", base64.b64encode(b"x").decode())),
+        ("http_upload", lambda: write_attachment_bytes("outside.pdf", b"x")),
         ("write_canvas", lambda: write_canvas("outside.canvas")),
         ("write_excalidraw", lambda: write_excalidraw("outside.excalidraw.md")),
         ("write_base", lambda: write_base("outside.base")),
@@ -88,28 +58,17 @@ def test_every_mutation_group_rejects_out_of_scope_path(
         operation()
 
 
-def test_find_replace_reports_out_of_scope_files_without_writing(tmp_path, vault_factory, monkeypatch):
-    vault_factory({"outside.md": "needle\n", "allowed/inside.md": "needle\n"})
-    _configure_scoped_policy(monkeypatch, tmp_path.parent / f"{tmp_path.name}-locks")
-
-    result = find_replace_in_vault("needle", "changed", dry_run=False)
-
-    assert result["replaced_in"] == ["allowed/inside.md"]
-    assert result["skipped_write_protected"] == ["outside.md"]
-
-
 @pytest.mark.parametrize(
     ("name", "operation"),
     [
-        ("read_note", lambda: read_note("denied/secret.md")),
-        ("get_note_outline", lambda: get_note_outline("denied/secret.md")),
-        ("read_attachment", lambda: read_attachment("denied/secret.pdf")),
+        ("read_file", lambda: c.read_file("denied/secret.md")),
+        ("read_frontmatter", lambda: c.read_frontmatter("denied/secret.md")),
+        ("get_file_outline", lambda: c.get_file_outline("denied/secret.md")),
+        ("read_attachment", lambda: c.read_attachment("denied/secret.pdf")),
         ("read_canvas", lambda: read_canvas("denied/secret.canvas")),
         ("read_excalidraw", lambda: read_excalidraw("denied/secret.excalidraw.md")),
         ("read_base", lambda: read_base("denied/secret.base")),
         ("read_kanban", lambda: read_kanban("denied/secret.md")),
-        ("list_folder", lambda: list_folder("denied")),
-        ("list_attachments", lambda: list_attachments("denied")),
     ],
 )
 def test_every_read_group_rejects_denied_path(name, operation, tmp_path, vault_factory, monkeypatch):
@@ -128,11 +87,21 @@ def test_every_read_group_rejects_denied_path(name, operation, tmp_path, vault_f
         operation()
 
 
-def test_list_notes_and_resources_never_expose_denied_content(tmp_path, vault_factory, monkeypatch):
-    vault_factory({"denied/secret.md": "secret", "allowed/public.md": "public"})
+def test_discovery_and_resources_never_expose_denied_content(tmp_path, vault_factory, monkeypatch):
+    vault_factory(
+        {
+            "denied/secret.md": "secret topic",
+            "denied/secret.pdf": "secret",
+            "allowed/public.md": "public topic",
+        }
+    )
     _configure_scoped_policy(monkeypatch, tmp_path.parent / f"{tmp_path.name}-locks")
 
-    assert list_notes() == ["allowed/public.md"]
+    assert [f["path"] for f in c.list_page()["files"]] == ["allowed/public.md"]
+    assert c.list_page(attachment=True)["attachments"] == []
+    assert [r["path"] for r in c.search_files("topic")["results"]] == ["allowed/public.md"]
+    batch = c.read_files([c.ReadRequest(path="denied/secret.md")])
+    assert batch["files"][0]["result"]["error"]["code"] == "permission_denied"
     assert server.vault_note_resource("denied/secret.md") == ""
 
 

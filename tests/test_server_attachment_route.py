@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import time
 
-import httpx
+import httpx2 as httpx
 import pytest
 from fastmcp.server.auth import AccessToken, TokenVerifier
 

@@ -1,10 +1,9 @@
 services:
   obsidian-mcp:
-    image: ghcr.io/ykoellmann/obsidian-mcp:latest
+    # Builds this fork from source. The upstream image has a different tool surface.
+    build: .
     # Inherits the image's /health HEALTHCHECK (including its startup grace
     # period); duplicating it here would create two sources of truth.
-    # To build locally instead: comment out 'image' and uncomment 'build'
-    # build: .
     restart: unless-stopped
     environment:
       - VAULT_PATH=/vault

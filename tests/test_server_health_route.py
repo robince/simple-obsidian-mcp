@@ -1,7 +1,7 @@
 """Tests for the unauthenticated /health liveness/readiness route."""
 from __future__ import annotations
 
-import httpx
+import httpx2 as httpx
 import pytest
 
 from obsidian_mcp import server

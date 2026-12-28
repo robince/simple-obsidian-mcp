@@ -189,3 +189,8 @@ async def test_multi_vault_batch_and_cursor_isolation(tmp_path, monkeypatch):
             "read_file", {"path": "one.md"}, raise_on_error=False
         )
         assert missing_vault.is_error
+        error = missing_vault.structured_content["error"]
+        assert error["code"] == "permission_denied"
+        assert "pass vault=<name>" in error["message"]
+        with pytest.raises(Exception, match="pass vault=<name>"):
+            await client.read_resource("vault://notes/one.md")

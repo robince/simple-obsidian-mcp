@@ -392,3 +392,78 @@ def test_search_projects_original_tags_while_normalizing_filters(tags, vault_fac
         properties=["tags"],
     )
     assert result["results"][0]["properties"]["tags"] == expected
+
+
+UNTOUCHED = """# leading comment
+start: 12:30
+zip: 01234
+answer: yes
+id: 1_000
+version: 1.10   # keep me
+when: 2026-01-02T10:00:00+02:00
+aliases: [ "One",  'Two' ]
+summary: |
+  # not a comment
+  text
+
+# about status
+"""
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+def test_patch_frontmatter_leaves_other_properties_exactly_as_written(writable, tmp_path, newline):
+    writable({})
+    note = tmp_path / "n.md"
+
+    def text(status, extra=""):
+        return f"---\n{UNTOUCHED}{status}# trailing\n{extra}---\nBody\n".replace("\n", newline)
+
+    note.write_bytes(text("status: draft\n").encode())
+    c.patch_frontmatter("n.md", {"status": "done", "due": "12:30"})
+    assert note.read_bytes().decode() == text("status: done\n", "due: '12:30'\n")
+    c.patch_frontmatter("n.md", {}, ["status", "due"])
+    assert note.read_bytes().decode() == text("")
+
+
+def test_frontmatter_scalars_follow_yaml_1_2(writable):
+    writable({"n.md": f"---\n{UNTOUCHED}hex: 0x1F\nsmall: 1e3\non: true\nn: -5\nnone: ~\n---\n"})
+    fm = c.read_frontmatter("n.md")["frontmatter"]
+    assert (fm["start"], fm["zip"], fm["answer"], fm["id"]) == ("12:30", "01234", "yes", "1_000")
+    assert (fm["version"], fm["hex"], fm["small"], fm["on"]) == (1.1, 31, 1000.0, True)
+    assert (fm["n"], fm["none"]) == (-5, None)
+    found = c.search_files(
+        filters=[c.ValueFilter(property="start", operator="eq", value="12:30")]
+    )
+    assert [r["path"] for r in found["results"]] == ["n.md"]
+
+
+@pytest.mark.parametrize(
+    "source",
+    ["{a: 12:30, b: 1}", "{\na: '12:30',\nb: 1}", "  a: 12:30\n  b: 1", "? a\n: 12:30\n? b\n: 1"],
+)
+def test_patch_frontmatter_keeps_values_in_unusual_layouts(writable, source):
+    writable({"n.md": f"---\n{source}\n---\nBody"})
+    c.patch_frontmatter("n.md", {"b": 2, "c": ["x"]})
+    assert c.read_frontmatter("n.md")["frontmatter"] == {"a": "12:30", "b": 2, "c": ["x"]}
+    assert c.read_file("n.md")["content"].endswith("---\nBody")
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["12:30", "01234", "yes", "1e3", "0o17", "0x1F", "1_000", "2026-01-02", "null", "~", "a: b",
+     "# x", "", " pad ", "two\nlines", "x" * 200, "ü😀", 1.5, 10**20, True, None, [], {}, [{"a": "no"}]],
+)
+def test_patched_values_read_back_unchanged(writable, value):
+    writable({"n.md": "---\na: 1\nb: 2\n---\n"})
+    c.patch_frontmatter("n.md", {"a": value})
+    assert c.read_frontmatter("n.md")["frontmatter"] == {"a": value, "b": 2}
+
+
+def test_temporary_conditions_are_reported_as_retryable():
+    from obsidian_mcp.domain.index import IndexBuildingError
+    from obsidian_mcp.storage.locking import LockTimeoutError
+
+    for exc in [LockTimeoutError("Could not acquire lock"), IndexBuildingError("still being built")]:
+        data = c.error_data(exc)
+        assert data["code"] == "unavailable"
+        assert str(exc) in data["message"]

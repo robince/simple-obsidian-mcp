@@ -9,8 +9,11 @@ import os
 import threading
 from dataclasses import dataclass
 from functools import wraps
+from urllib.parse import urlsplit
 
+import fastmcp
 from fastmcp import FastMCP
+from fastmcp.exceptions import ResourceError
 from fastmcp.server.auth import AccessToken, AuthProvider, MultiAuth, TokenVerifier
 from fastmcp.server.auth.providers.github import GitHubProvider
 from fastmcp.server.dependencies import get_access_token
@@ -44,6 +47,7 @@ from .tools.attachments import (
     write_attachment_bytes,
 )
 from .tools.bases import list_bases, patch_base, read_base, write_base
+from .tools.canonical import error_data
 from .tools.canvas import list_canvases, patch_canvas, read_canvas, write_canvas
 from .tools.excalidraw import (
     list_excalidraw,
@@ -322,17 +326,22 @@ class VaultResolutionMiddleware(Middleware):
         if not cfg.multi_vault:
             return await call_next(context)
 
-        identity = _resolve_identity(cfg)
-        if getattr(context.message, "name", None) == "list_vaults":
-            # This identity-only discovery call does not touch vault content.
-            # In particular, it must work for identities intentionally
-            # configured with several vaults and no default.
+        # FastMCP 4 masks exceptions raised by middleware as "Internal server
+        # error", so selection failures must be returned as tool results.
+        try:
+            identity = _resolve_identity(cfg)
+            if tool_name == "list_vaults":
+                # This identity-only discovery call does not touch vault content.
+                # In particular, it must work for identities intentionally
+                # configured with several vaults and no default.
+                vault_name = None
+            else:
+                arguments = getattr(context.message, "arguments", None) or {}
+                vault_name = _select_vault(identity, arguments.get("vault"))
+        except PermissionError as exc:
+            return canonical_server.result({"error": error_data(exc)}, is_error=True)
+        if vault_name is None:
             return await call_next(context)
-        requested = None
-        arguments = getattr(context.message, "arguments", None)
-        if arguments:
-            requested = arguments.get("vault")
-        vault_name = _select_vault(identity, requested)
 
         token = set_current_vault(vault_name)
         try:
@@ -345,8 +354,10 @@ class VaultResolutionMiddleware(Middleware):
         if not cfg.multi_vault:
             return await call_next(context)
 
-        identity = _resolve_identity(cfg)
-        vault_name = _select_vault(identity, None)
+        try:
+            vault_name = _select_vault(_resolve_identity(cfg), None)
+        except PermissionError as exc:
+            raise ResourceError(str(exc)) from exc
 
         token = set_current_vault(vault_name)
         try:
@@ -928,6 +939,25 @@ def vault_note_resource(path: str) -> str:
 
 # ── Startup ───────────────────────────────────────────────────────────────────
 
+def _host_guard_options(public_base_url: str) -> dict[str, list[str]]:
+    """Let the public hostname through FastMCP 4's Host/Origin guard.
+
+    FastMCP answers 421 to any unrecognized Host header when bound to loopback,
+    which is every request forwarded by a reverse proxy on the same machine.
+    FASTMCP_HTTP_ALLOWED_HOSTS/ORIGINS still apply in addition.
+    """
+    public = urlsplit(public_base_url or "")
+    if not public.hostname:
+        return {}
+    return {
+        "allowed_hosts": [*(fastmcp.settings.http_allowed_hosts or []), public.hostname],
+        "allowed_origins": [
+            *(fastmcp.settings.http_allowed_origins or []),
+            f"{public.scheme}://{public.netloc}",
+        ],
+    }
+
+
 def main() -> None:
     global _cfg
     _cfg = get_config()
@@ -972,7 +1002,12 @@ def main() -> None:
             "Starting obsidian-mcp (transport=%s, host=%s, port=%d)",
             _cfg.transport, _cfg.host, _cfg.port,
         )
-        mcp.run(transport=_cfg.transport, host=_cfg.host, port=_cfg.port)
+        mcp.run(
+            transport=_cfg.transport,
+            host=_cfg.host,
+            port=_cfg.port,
+            **_host_guard_options(_cfg.public_base_url),
+        )
 
 
 if __name__ == "__main__":

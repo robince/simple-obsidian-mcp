@@ -31,9 +31,11 @@ from pydantic import (
 )
 
 from ..config import get_config
+from ..domain.index import IndexBuildingError
 from ..domain.models import RevisionConflictError, normalize_revision_token
+from ..domain.yaml12 import Yaml12Dumper, Yaml12Loader
 from ..storage.filesystem import VaultStorage
-from ..storage.locking import acquire_lock
+from ..storage.locking import LockTimeoutError, acquire_lock
 from ..storage.policy import matches_path_rule
 from .attachments import _ALLOWED_ATTACHMENT_SUFFIXES, validate_attachment_path
 from .audit import log_write
@@ -206,6 +208,10 @@ def error_data(exc: Exception) -> dict:
             "path": exc.path,
             "resolution": "reread_and_reassess",
         }
+    if isinstance(exc, LockTimeoutError):
+        return {"code": "unavailable", "message": f"{exc}; nothing was changed, retry shortly"}
+    if isinstance(exc, IndexBuildingError):
+        return {"code": "unavailable", "message": str(exc)}
     if isinstance(exc, Problem):
         code = exc.code
     elif isinstance(exc, PermissionError):
@@ -245,8 +251,8 @@ def read_files(files: list[ReadRequest]) -> dict:
     return data
 
 
-class StrictLoader(yaml.SafeLoader):
-    """Safe YAML with bounded expansion and no duplicate/non-string keys."""
+class StrictLoader(Yaml12Loader):
+    """YAML 1.2 with bounded expansion and no duplicate/non-string keys."""
 
     def __init__(self, stream):
         super().__init__(stream)
@@ -291,17 +297,21 @@ def json_value(value):
     raise ValueError("Unsupported YAML value")
 
 
-def frontmatter(raw: str) -> tuple[dict, str, str, str]:
-    bom = "\ufeff" if raw.startswith("\ufeff") else ""
-    text = raw[len(bom) :]
-    newline = "\r\n" if "\r\n" in text else "\n"
-    if not re.match(r"^---\r?\n", text):
-        return {}, text, newline, bom
-    match = re.match(r"^---\r?\n(.*?)^(?:---|\.\.\.)[ \t]*(?:\r?\n|$)", text, re.S | re.M)
+def split_frontmatter(raw: str) -> tuple[str, str, str] | None:
+    """Return (opening delimiter, YAML source, closing delimiter and body)."""
+    if not re.match(r"\ufeff?---\r?\n", raw):
+        return None
+    match = re.match(
+        r"(\ufeff?---\r?\n)(.*?)^((?:---|\.\.\.)[ \t]*(?:\r?\n|$).*)", raw, re.S | re.M
+    )
     if not match:
         raise Problem("invalid_input", "Unterminated YAML frontmatter")
+    return match[1], match[2], match[3]
+
+
+def parse_yaml(source: str) -> dict:
     try:
-        fm = yaml.load(match[1], Loader=StrictLoader)
+        fm = yaml.load(source, Loader=StrictLoader)
         fm = {} if fm is None else fm
         if not isinstance(fm, dict):
             raise ValueError("YAML frontmatter must be a mapping")
@@ -309,13 +319,64 @@ def frontmatter(raw: str) -> tuple[dict, str, str, str]:
         json_value(fm)
     except (yaml.YAMLError, ValueError, RecursionError) as exc:
         raise Problem("invalid_input", f"Invalid YAML frontmatter: {exc}") from exc
-    return fm, text[match.end() :], newline, bom
+    return fm
+
+
+def frontmatter(raw: str) -> dict:
+    parts = split_frontmatter(raw)
+    return parse_yaml(parts[1]) if parts else {}
+
+
+def dump_yaml(mapping: dict, newline: str) -> str:
+    if not mapping:
+        return ""
+    text = yaml.dump(mapping, Dumper=Yaml12Dumper, allow_unicode=True, sort_keys=False)
+    return text.replace("\n", newline)
+
+
+def edit_yaml(source: str, result: dict, changed: set[str], newline: str) -> str:
+    """Rewrite only the changed top-level keys, so other lines stay as written.
+
+    ``result`` is the complete intended mapping. Unusual layouts, such as a flow
+    mapping, are rendered again in full.
+    """
+    root = yaml.compose(source, Loader=StrictLoader)
+    pairs = root.value if isinstance(root, yaml.MappingNode) else []
+    simple = root is None or (
+        isinstance(root, yaml.MappingNode)
+        and not root.flow_style
+        and all(key.start_mark.column == 0 for key, _ in pairs)
+    )
+    if simple:
+        starts = [key.start_mark.index for key, _ in pairs] + [len(source)]
+        output = [source[: starts[0]]]
+        for (key, _), start, end in zip(pairs, starts, starts[1:], strict=False):
+            name, block = key.value, source[start:end]
+            if name in result and name not in changed:
+                output.append(block)
+                continue
+            if name in result:
+                output.append(dump_yaml({name: result[name]}, newline))
+            # Comments and blank lines after an edited key belong to the next one.
+            lines = file_lines(block)
+            keep = len(lines)
+            while keep and (not lines[keep - 1].strip() or lines[keep - 1].startswith("#")):
+                keep -= 1
+            output.extend(lines[keep:])
+        present = {key.value for key, _ in pairs}
+        output.append(dump_yaml({k: v for k, v in result.items() if k not in present}, newline))
+        edited = "".join(output)
+        try:
+            if dumps(json_value(parse_yaml(edited))) == dumps(json_value(result)):
+                return edited
+        except Problem:
+            pass
+    return dump_yaml(result, newline)
 
 
 def read_frontmatter(path: str) -> dict:
     path, raw, revision = raw_read(path)
-    fm, _, _, _ = frontmatter(raw)
-    return {"path": path, "revision": revision, "frontmatter": json_value(fm)}
+    return {"path": path, "revision": revision, "frontmatter": json_value(frontmatter(raw))}
 
 
 def get_file_outline(path: str) -> dict:
@@ -440,7 +501,13 @@ def patch_frontmatter(
     updated, removed = [], []
 
     def transform(raw):
-        fm, body, newline, bom = frontmatter(raw)
+        newline = "\r\n" if "\r\n" in raw else "\n"
+        parts = split_frontmatter(raw)
+        if parts is None:
+            bom = "\ufeff" if raw.startswith("\ufeff") else ""
+            parts = f"{bom}---{newline}", "", f"---{newline}{raw[len(bom) :]}"
+        opening, source, rest = parts
+        fm = parse_yaml(source)
         for key, value in updates.items():
             if key not in fm or dumps(json_value(fm[key])) != dumps(value):
                 updated.append(key)
@@ -451,12 +518,7 @@ def patch_frontmatter(
                 del fm[key]
         if not updated and not removed:
             return raw
-        rendered = (
-            yaml.safe_dump(fm, allow_unicode=True, sort_keys=False).replace("\n", newline)
-            if fm
-            else ""
-        )
-        return f"{bom}---{newline}{rendered}---{newline}{body}"
+        return opening + edit_yaml(source, fm, set(updated), newline) + rest
 
     result = mutate(path, transform, expectedRevision, "patch_frontmatter", index)
     return {**result, "updated": updated, "removed": removed}
@@ -739,7 +801,7 @@ def search_files(
         fm = {}
         if filters or properties is not None:
             try:
-                fm = json_value(frontmatter(raw)[0])
+                fm = json_value(frontmatter(raw))
             except Problem:
                 unqueryable += 1
                 continue

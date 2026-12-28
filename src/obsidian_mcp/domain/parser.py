@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import re
+from dataclasses import replace
 
 import frontmatter
 
@@ -68,16 +69,21 @@ def parse_note(raw_content: str, path: str = "") -> Note:
         fm = {}
         body = raw_content
 
+    # The frontmatter library strips and normalizes the body. Task and block line
+    # numbers must refer to the file, because clients pass them to ranged reads.
+    whole = raw_content.replace("\r\n", "\n").rstrip()
+    offset = whole.count("\n") - body.rstrip().count("\n")
+
     return Note(
         path=path,
         frontmatter=fm,
         tags=extract_tags(fm, body),
         aliases=extract_aliases(fm),
         wikilinks=extract_wikilinks(body),
-        block_refs=extract_block_refs(body),
+        block_refs=[replace(r, line=r.line + offset) for r in extract_block_refs(body)],
         block_links=extract_block_links(body),
         callouts=extract_callouts(body),
-        tasks=extract_tasks(body),
+        tasks=[replace(t, line=t.line + offset) for t in extract_tasks(body)],
         inline_fields=extract_inline_fields(body),
         content=body,
     )

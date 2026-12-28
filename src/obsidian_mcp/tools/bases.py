@@ -19,6 +19,7 @@ import yaml
 
 from ..config import get_config
 from ..domain.index import VaultIndex
+from ..domain.yaml12 import Yaml12Dumper, Yaml12Loader
 from ..storage.filesystem import VaultStorage
 from ..storage.locking import acquire_lock
 from ..storage.policy import InvalidFileTypeError
@@ -227,7 +228,7 @@ def _load_yaml(storage: VaultStorage, path: str) -> dict:
 
 def _parse_yaml(raw: str, path: str) -> dict:
     try:
-        data = yaml.safe_load(raw) or {}
+        data = yaml.load(raw, Loader=Yaml12Loader) or {}
     except yaml.YAMLError as exc:
         raise ValueError(f"Invalid base YAML in {path!r}: {exc}") from exc
     if not isinstance(data, dict):
@@ -282,8 +283,9 @@ def _write_base_atomic(
     expected_revision: str | None = None,
     create_only: bool = False,
 ):
-    content = yaml.safe_dump(
+    content = yaml.dump(
         data,
+        Dumper=Yaml12Dumper,
         sort_keys=False,
         allow_unicode=True,
         default_flow_style=False,

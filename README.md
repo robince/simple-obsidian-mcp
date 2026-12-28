@@ -1,8 +1,22 @@
 # obsidian-mcp
 
-[![CI](https://github.com/ykoellmann/obsidian-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/ykoellmann/obsidian-mcp/actions/workflows/ci.yml)
+An MCP (Model Context Protocol) server for [Obsidian](https://obsidian.md) vaults. Connects Claude (or any MCP client) directly to your vault to read, write and search raw Markdown notes.
 
-An MCP (Model Context Protocol) server for [Obsidian](https://obsidian.md) vaults. Connects Claude (or any MCP client) directly to your vault — read, write, search, navigate links, and manage notes, canvases, and kanban boards.
+> **This is a fork of [ykoellmann/obsidian-mcp](https://github.com/ykoellmann/obsidian-mcp)** by Yannik Koellmann, and it has moved away from upstream on purpose. It branched off shortly after upstream v1.2.0. The two projects now have different tools, so they are not drop-in replacements for each other.
+
+## How this fork differs from upstream
+
+| | This fork | Upstream |
+|---|---|---|
+| Tools | 17 base tools, plus optional format groups | A larger set of more detailed tools |
+| Reads | Raw Markdown, exactly as stored | Parsed notes in a response envelope |
+| Edits | Exact text patches, appends and full replacements | Also section edits, tag management and batch edits |
+| Moving, deleting, folders | Not exposed | Available |
+| Link graph, periodic notes, templates, similarity, linting | Backlinks and tasks only | Available |
+
+Use this fork if you want a small tool list and an agent that works on plain Markdown. Use [upstream](https://github.com/ykoellmann/obsidian-mcp) if you want the server to do more of the work through specialised tools.
+
+Upstream changes are not merged automatically. The `obsidian-remote-mcp` package on PyPI and the `ghcr.io/ykoellmann/obsidian-mcp` image are upstream's, so install this fork from source as shown below.
 
 ## Why obsidian-mcp?
 
@@ -30,27 +44,30 @@ The intended setup is to host obsidian-mcp on a server or NAS where your vault i
 - Optional Canvas, Excalidraw, Kanban and Bases tool groups.
 - Daily-note and weekly-review prompts guided by user-authored vault conventions.
 
-This branch is a clean MCP interface break: **17 base tools, no profiles or legacy
-aliases**. Reconnect clients to refresh discovery. See the [interface contract](docs/mcp-surface-harmonization.md).
+There are **17 base tools, with no profiles or legacy aliases**. If you are switching
+from upstream, reconnect clients to refresh discovery. See the [interface contract](docs/mcp-surface-harmonization.md).
 
 ## Installation
 
-**Via uvx (no clone needed):**
-```bash
-VAULT_PATH=/your/vault uvx obsidian-remote-mcp
-```
+The command is still called `obsidian-remote-mcp`. Do not run `uvx obsidian-remote-mcp`
+on its own, because that installs upstream's package from PyPI.
 
-**Via Docker (no Python needed):**
+**From source (recommended, uses the tested versions in `uv.lock`):**
 ```bash
-docker compose up -d   # see docker-compose.yml
-```
-
-**From source:**
-```bash
-git clone https://github.com/ykoellmann/obsidian-mcp.git
+git clone https://github.com/robince/obsidian-mcp.git
 cd obsidian-mcp
 uv sync
-uv run obsidian-remote-mcp
+VAULT_PATH=/your/vault uv run obsidian-remote-mcp
+```
+
+**Via Docker (no Python needed), from the cloned repository:**
+```bash
+docker compose up -d --build   # see docker-compose.yml
+```
+
+**Via uvx (no clone needed):**
+```bash
+VAULT_PATH=/your/vault uvx --from git+https://github.com/robince/obsidian-mcp obsidian-remote-mcp
 ```
 
 ## Configuration
@@ -188,7 +205,9 @@ cp .env.example .env
 docker compose up -d
 ```
 
-The `docker-compose.yml` pulls the pre-built image from GHCR — no cloning or building required. To build locally instead, swap `image:` for `build: .` in the compose file.
+The `docker-compose.yml` builds the image from the cloned source, with the exact
+dependency versions in `uv.lock`. After pulling new commits, rebuild with
+`docker compose up -d --build`.
 
 The HTTP port is published only on `127.0.0.1:8000`. For remote access, use
 a TLS-terminating proxy on the host, or the private tunnel profile below.
@@ -250,6 +269,11 @@ time: keep the API key for Claude Code/Desktop/curl while adding OAuth only
 for claude.ai, or use either one alone.
 
 > **Security:** Always put a TLS-terminating reverse proxy (e.g. [Caddy](https://caddyserver.com)) in front when exposing to the internet — required for GitHub OAuth callbacks in particular, since GitHub rejects plain `http://` callback URLs except on `localhost`. `API_KEY`/OAuth are not needed for stdio transport (local use only).
+
+> **Reverse proxy on the same machine:** if you set `HOST=127.0.0.1`, also set
+> `PUBLIC_BASE_URL` to the public address. FastMCP 4 checks the hostname on
+> loopback servers and answers `421 Misdirected Request` to names it does not
+> know. The default `HOST=0.0.0.0`, which both Compose files use, is not affected.
 
 ### Option A: API key (Claude Code, Claude Desktop, curl, mcp-remote)
 
@@ -481,16 +505,14 @@ src/obsidian_mcp/
 │   └── watcher.py     # watchdog-based vault change detection (polling fallback)
 └── tools/
     ├── canonical.py   # raw Markdown, exact mutations and paginated search
-    ├── read.py        # internal parsing/search helpers
-    ├── write.py       # write_note, patch_note, move_note, manage_tags, …
-    ├── query.py       # graph tools, task aggregation, periodic notes, query_notes
-    ├── folders.py     # folder management
+    ├── query.py       # backlinks and task queries
+    ├── attachments.py # attachment rules and the HTTP upload
+    ├── audit.py       # write audit log
+    ├── lint.py        # frontmatter schema check used by scripts/health_check.py
     ├── canvas.py      # Obsidian Canvas (.canvas JSON) tools
     ├── excalidraw.py  # Obsidian Excalidraw (*.excalidraw.md) tools
     ├── kanban.py      # Obsidian Kanban plugin tools
     ├── bases.py       # Obsidian Bases (.base YAML) tools
-    ├── attachments.py # binary and text attachment handling
-    ├── templates.py   # template rendering with variable substitution
     └── prompts.py     # MCP Prompts (weekly_review, daily_note)
 ```
 
@@ -526,4 +548,4 @@ only provide a path known to be outside that server's configured write scope.
 
 ## License
 
-MIT
+MIT, the same as upstream. The original work is copyright Yannik Koellmann; see [LICENSE](LICENSE).

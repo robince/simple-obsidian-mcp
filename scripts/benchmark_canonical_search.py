@@ -13,7 +13,6 @@ from pathlib import Path
 
 from obsidian_mcp import config
 from obsidian_mcp.tools.canonical import search_files
-from obsidian_mcp.tools.read import search_notes
 
 
 def measure(call):
@@ -40,7 +39,6 @@ def main():
             _, continuation = measure(
                 lambda cursor=first["cursor"]: search_files("budget", limit=20, cursor=cursor)
             )
-            _, legacy = measure(lambda: search_notes("budget", limit=20))
             # ru_maxrss units differ between Linux and macOS; report the platform with the raw value.
             print(
                 json.dumps(
@@ -48,7 +46,6 @@ def main():
                         "notes": target,
                         "initial_seconds": initial,
                         "continuation_seconds": continuation,
-                        "legacy_scan_seconds": legacy,
                         "maxrss": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
                         "platform": sys.platform,
                     }

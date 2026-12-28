@@ -1,88 +1,72 @@
+"""Attachment rules shared by the MCP tools and the HTTP upload route."""
+
 from __future__ import annotations
 
 import base64
 
 import pytest
 
-from obsidian_mcp.tools.attachments import (
-    AttachmentTooLargeError,
-    add_attachment,
-    list_attachments,
-    read_attachment,
-)
-
-# ── list_attachments ──────────────────────────────────────────────────────
-
-def test_list_attachments_finds_image(tmp_path, vault_factory):
-    vault_factory({})
-    (tmp_path / "image.png").write_bytes(b"\x89PNG\r\n\x1a\n")
-    results = list_attachments()
-    assert any(r["path"] == "image.png" for r in results)
-    assert any(r["mime_type"] == "image/png" for r in results)
+from obsidian_mcp.tools import canonical as c
+from obsidian_mcp.tools.attachments import AttachmentTooLargeError, write_attachment_bytes
 
 
-def test_list_attachments_excludes_md(tmp_path, vault_factory):
+def _encoded(data: bytes) -> str:
+    return base64.b64encode(data).decode()
+
+
+def _paths() -> list[str]:
+    return [item["path"] for item in c.list_page(attachment=True)["attachments"]]
+
+
+def test_listing_finds_images_but_not_markdown(tmp_path, vault_factory):
     vault_factory({"note.md": "content"})
-    results = list_attachments()
-    assert not any(r["path"].endswith(".md") for r in results)
+    (tmp_path / "image.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+    [item] = c.list_page(attachment=True)["attachments"]
+    assert item["path"] == "image.png"
+    assert item["mimeType"] == "image/png"
 
 
-# ── read_attachment ───────────────────────────────────────────────────────
-
-def test_read_attachment_text(tmp_path, vault_factory):
-    vault_factory({})
-    (tmp_path / "data.csv").write_text("a,b,c\n1,2,3")
-    result = read_attachment("data.csv")
-    assert result["encoding"] == "utf-8"
-    assert "a,b,c" in result["content"]
-
-
-def test_read_attachment_binary_base64(tmp_path, vault_factory):
-    vault_factory({})
-    raw = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
-    (tmp_path / "image.png").write_bytes(raw)
-    result = read_attachment("image.png")
-    assert result["encoding"] == "base64"
-    assert base64.b64decode(result["content"]) == raw
-
-
-# ── add_attachment ────────────────────────────────────────────────────────
-
-def test_add_attachment_round_trip(tmp_path, vault_factory):
+def test_binary_round_trip(tmp_path, vault_factory):
     vault_factory({})
     raw = b"PDF-CONTENT-\x00\x01\x02"
-    encoded = base64.b64encode(raw).decode()
-    result = add_attachment("docs/file.pdf", encoded)
-    assert result["status"] == "written"
-    assert (tmp_path / "docs" / "file.pdf").exists()
-    read_back = read_attachment("docs/file.pdf")
-    assert base64.b64decode(read_back["content"]) == raw
-
-
-def test_add_attachment_rejects_md(vault_factory):
-    vault_factory({})
-    with pytest.raises(ValueError):
-        add_attachment("note.md", base64.b64encode(b"text").decode())
+    c.add_attachment("docs/file.pdf", _encoded(raw))
+    assert (tmp_path / "docs" / "file.pdf").read_bytes() == raw
+    assert base64.b64decode(c.read_attachment("docs/file.pdf")["contentBase64"]) == raw
 
 
 @pytest.mark.parametrize(
     "path",
-    [".env", ".hidden/file.png", "extensionless", "script.py", "script.sh", "config.yaml"],
+    [
+        "note.md",
+        ".env",
+        ".hidden/file.png",
+        "extensionless",
+        "script.py",
+        "script.sh",
+        "config.yaml",
+    ],
 )
-def test_add_attachment_positive_policy_rejects_hidden_or_unsafe_names(path, vault_factory):
+def test_writes_reject_hidden_or_unsafe_names(path, vault_factory):
     vault_factory({})
     with pytest.raises(ValueError):
-        add_attachment(path, base64.b64encode(b"not-an-attachment").decode())
-
-
-def test_add_attachment_invalid_base64(vault_factory):
-    vault_factory({})
+        c.add_attachment(path, _encoded(b"not-an-attachment"))
     with pytest.raises(ValueError):
-        add_attachment("file.png", "not-valid-base64!!!")
+        write_attachment_bytes(path, b"not-an-attachment")
+    assert _paths() == []
 
 
-def test_add_attachment_enforces_configured_size_limit(vault_factory, monkeypatch):
+def test_invalid_base64(vault_factory):
+    vault_factory({})
+    with pytest.raises(c.Problem, match="base64"):
+        c.add_attachment("file.png", "not-valid-base64!!!")
+
+
+def test_configured_size_limit(vault_factory, monkeypatch):
     monkeypatch.setenv("MAX_ATTACHMENT_BYTES", "3")
     vault_factory({})
+    with pytest.raises(c.Problem) as exc:
+        c.add_attachment("file.png", _encoded(b"1234"))
+    assert exc.value.code == "too_large"
     with pytest.raises(AttachmentTooLargeError):
-        add_attachment("file.png", base64.b64encode(b"1234").decode())
+        write_attachment_bytes("file.png", b"1234")
+    assert _paths() == []
