@@ -50,6 +50,8 @@ NOTE_CALLS = {
     "append_file": {"content": "x"},
     "patch_file": {"oldText": "topic", "newText": "x"},
     "patch_frontmatter": {"updates": {"x": 1}},
+    "move_file": {"newPath": "Shared/moved.md"},
+    "delete_file": {"expectedRevision": ZERO},
 }
 ATTACHMENT_CALLS = {"read_attachment": {}, "add_attachment": {"contentBase64": PNG}}
 DISCOVERY_CALLS = {
@@ -138,7 +140,7 @@ def vault(tmp_path, monkeypatch):
 def test_matrix_covers_every_tool():
     covered = {*NOTE_CALLS, *ATTACHMENT_CALLS, *DISCOVERY_CALLS}
     assert covered == set(server._canonical_arguments)
-    assert len(covered) == 17
+    assert len(covered) == 19
 
 
 @pytest.mark.asyncio
@@ -157,6 +159,57 @@ async def test_path_tools_reject_hidden_files(vault, key, tool):
         assert data["error"]["code"] == "permission_denied", (tool, path)
         assert "SENTINEL" not in json.dumps(data)
     assert vault.snapshot() == before
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("key", HIDDEN_RULES)
+@pytest.mark.parametrize(
+    ("tool", "arguments", "path_argument", "paths"),
+    [
+        ("delete_file", {}, "path", ("Secret/pic.png", "Secret/missing.png")),
+        (
+            "move_file",
+            {"newPath": "Shared/moved.png"},
+            "path",
+            ("Secret/pic.png", "Secret/missing.png"),
+        ),
+        ("move_file", {"path": "Shared/a.md"}, "newPath", (*HIDDEN_NOTES, "Secret/missing.md")),
+        (
+            "move_file",
+            {"path": "Shared/pic.png"},
+            "newPath",
+            ("Secret/pic.png", "Secret/missing.png"),
+        ),
+    ],
+    ids=["delete-attachment", "move-attachment", "move-note-onto", "move-attachment-onto"],
+)
+async def test_move_and_delete_do_not_reveal_hidden_files(
+    vault, key, tool, arguments, path_argument, paths
+):
+    before = vault.snapshot()
+    answers = set()
+    for path in paths:
+        data = await vault.call(key, tool, **arguments, **{path_argument: path})
+        assert data["error"]["code"] == "permission_denied", path
+        answers.add(json.dumps(data).replace(path, "<path>"))
+    # Apart from the path the caller sent, existing and missing files answer alike.
+    assert len(answers) == 1
+    assert "SENTINEL" not in answers.pop()
+    assert vault.snapshot() == before
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("key", HIDDEN_RULES)
+async def test_move_reports_only_readable_links_to_update(vault, key):
+    move = {"path": "Shared/b.md", "newPath": "Shared/c.md"}
+    full = await vault.call("sk-full", "move_file", **move)
+    assert set(full["linksToUpdate"]) == {"Shared/a.md", *HIDDEN_NOTES}
+    await vault.call("sk-full", "move_file", path="Shared/c.md", newPath="Shared/b.md")
+
+    data = await vault.call(key, "move_file", **move)
+    assert data["path"] == "Shared/c.md"
+    assert data["linksToUpdate"] == ["Shared/a.md"]
+    assert "Secret/" not in json.dumps(data) and "Drafts/" not in json.dumps(data)
 
 
 @pytest.mark.asyncio
@@ -249,6 +302,10 @@ async def test_write_rules_block_changes_but_not_reads(vault, key, path):
             arguments = {**arguments, "expectedRevision": revision}
         data = await vault.call(key, tool, path=path, **arguments)
         assert data["error"]["code"] == "permission_denied", tool
+    # A readable, and for sk-write also writable, note cannot be moved there either.
+    for new_path in (path, "Secret/new.md"):
+        data = await vault.call(key, "move_file", path="Shared/a.md", newPath=new_path)
+        assert data["error"]["code"] == "permission_denied", new_path
     data = await vault.call(key, "add_attachment", path="Secret/new.png", contentBase64=PNG)
     assert data["error"]["code"] == "permission_denied"
     assert (await vault.http(key, "PUT", "Secret/pic.png", content=b"x")).status_code == 403

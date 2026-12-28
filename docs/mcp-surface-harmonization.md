@@ -69,7 +69,8 @@ blindly retry appends after a conflict or lost response.
   same extension. Links are not rewritten. `linksToUpdate` lists indexed notes whose
   wikilinks use the old path, any trailing part of it, or the old filename, where the
   new path no longer matches; Markdown-style
-  `[text](path)` links are not indexed and so not reported.
+  `[text](path)` links are not indexed and so not reported. Notes the calling identity
+  cannot read are left out, although the move breaks their links too.
 - `delete_file(path, expectedRevision?, vault?)` returns `{path, trashPath}`. The file
   goes to the vault-root `.trash/`, with a suffix added if that name is taken.
   `expectedRevision` is mandatory for Markdown and optional for other files, because a
