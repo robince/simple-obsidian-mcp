@@ -387,7 +387,9 @@ Each vault entry can set `read_paths`, `write_paths`, `deny_read_paths`,
 `deny_write_paths`, `exclude_paths`, and `read_only` independently. Path rules
 are rooted: a trailing slash includes descendants, while a rule without one
 matches only that exact path. `exclude_paths` controls discovery/indexing;
-the read/write/deny fields are the access-control boundary.
+the read/write/deny fields are the access-control boundary. One identity can
+be given narrower rules than the rest, see
+[Narrower rules for one identity](#narrower-rules-for-one-identity).
 
 ```env
 VAULT_PATH=              # unused — vaults.json defines paths instead
@@ -430,12 +432,60 @@ scoped signed URLs are no longer accepted. Keep credentials in the client, outsi
 the model conversation. Remote transfers must use HTTPS through the TLS-terminating
 proxy. Attachment downloads return `Cache-Control: no-store`.
 
-
 > **Known limitation:** `/health` doesn't go through per-request auth/vault
 > resolution — it always reports on the first vault listed in
 > `vaults.json`, regardless of which identity would be calling. It exposes
 > no vault content either way (just process liveness), so this doesn't leak
 > anything.
+
+### Narrower rules for one identity
+
+An identity normally gets each vault with the vault's own rules. To give it
+less, write its `"vaults"` as an object that maps each vault name to a set of
+stricter rules:
+
+```json
+{
+  "type": "github_login",
+  "value": "your-coworkers-github-username",
+  "vaults": {
+    "monari": {
+      "read_paths": ["02-Areas/monari/"],
+      "deny_read_paths": ["02-Areas/monari/salaries/"],
+      "write_paths": ["02-Areas/monari/shared/"]
+    }
+  }
+}
+```
+
+The list form (`"vaults": ["private", "monari"]`) works as before and uses each
+vault's rules unchanged. You can use both forms in one file. Leave a field out to
+keep the vault's value. An empty object (`{}`) changes nothing.
+
+These rules can only take access away:
+
+| Field | How it combines with the vault's own rules |
+|---|---|
+| `read_paths`, `write_paths` | Replaces the vault's list, but every entry must be inside it. An entry outside it stops the server from starting. If the vault has no list, any path is allowed here. |
+| `deny_read_paths`, `deny_write_paths` | Added to the vault's list. Vault entries cannot be removed. |
+| `read_only` | `true` makes the vault read-only for this identity. `false` does not unlock a read-only vault. |
+
+`exclude_paths` cannot be set per identity, because it is not an access rule. An
+empty path list is refused; use `"read_only": true` to block all writes.
+
+The rules apply to every tool, to the `vault://notes/{path}` resource and to
+`/attachments/*`. A file these rules hide does not show up in listings, search,
+backlinks or tasks. The identity also cannot change it, even if you did not set
+any write rules. Direct requests for a hidden path return `permission_denied`
+(HTTP 403 on `/attachments/*`) whether or not the file exists.
+
+Rules belong to one entry in `identities`. If the same person has both an API key
+and a GitHub login, set them on both. An identity with these rules may be listed
+only once.
+
+This feature comes from
+[ykoellmann/obsidian-mcp](https://github.com/ykoellmann/obsidian-mcp) and was
+adapted to this fork's tools.
 
 ## Vault Conventions (Customization)
 
