@@ -1,11 +1,13 @@
 # Hardened home-server example for a Cloudflare Tunnel sidecar.
 #
-# Prepare the two writable directories in the vault first and set
+# Prepare the two writable directories and .trash in the vault first, all
+# writable by PUID:PGID (Docker would create a missing one owned by root). Set
 # HOST_VAULT_PATH, AI_MEMORY_PATH, AI_OUTPUT_PATH, PUID, PGID, and
 # CLOUDFLARE_TUNNEL_TOKEN in .env.  The complete vault remains read-only in
 # the container; Docker's nested bind mounts provide the only writable
-# locations for the AI memory/output layer. Prepare MCP_DATA_PATH and make it
-# writable by PUID:PGID before starting the stack (it stores locks and state).
+# locations: the AI memory/output layer, and .trash for deleted files. Prepare
+# MCP_DATA_PATH and make it writable by PUID:PGID before starting the stack (it
+# stores locks and state).
 services:
   obsidian-mcp:
     build:
@@ -42,6 +44,8 @@ services:
       - "${HOST_VAULT_PATH:?set HOST_VAULT_PATH in .env}:/vault:ro"
       - "${HOST_VAULT_PATH:?}/${AI_MEMORY_PATH:-AI-Memory}:/vault/${AI_MEMORY_PATH:-AI-Memory}:rw"
       - "${HOST_VAULT_PATH:?}/${AI_OUTPUT_PATH:-AI-Output}:/vault/${AI_OUTPUT_PATH:-AI-Output}:rw"
+      # delete_file moves files here. DENY_*_PATHS still stops direct access.
+      - "${HOST_VAULT_PATH:?}/.trash:/vault/.trash:rw"
       - "${MCP_DATA_PATH:?set MCP_DATA_PATH in .env}:/data:rw"
     # Deliberately no ports: only the Cloudflare Tunnel service below can
     # reach the MCP endpoint.

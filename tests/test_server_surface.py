@@ -30,6 +30,8 @@ NAMES = {
     "get_backlinks",
     "get_tasks",
     "add_attachment",
+    "move_file",
+    "delete_file",
 }
 SNAPSHOT = Path(__file__).parent / "snapshots/canonical_input_schemas.json"
 

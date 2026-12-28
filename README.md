@@ -8,10 +8,11 @@ An MCP (Model Context Protocol) server for [Obsidian](https://obsidian.md) vault
 
 | | This fork | Upstream |
 |---|---|---|
-| Tools | 17 base tools, plus optional format groups | A larger set of more detailed tools |
+| Tools | 19 base tools, plus optional format groups | A larger set of more detailed tools |
 | Reads | Raw Markdown, exactly as stored | Parsed notes in a response envelope |
 | Edits | Exact text patches, appends and full replacements | Also section edits, tag management and batch edits |
-| Moving, deleting, folders | Not exposed | Available |
+| Moving and deleting files | One file at a time; deleting moves it to `.trash/`, and links are reported but not rewritten | Also trash restore, permanent delete and link rewriting |
+| Creating, renaming and deleting whole folders | Not exposed | Available |
 | Link graph, periodic notes, templates, similarity, linting | Backlinks and tasks only | Available |
 
 Use this fork if you want a small tool list and an agent that works on plain Markdown. Use [upstream](https://github.com/ykoellmann/obsidian-mcp) if you want the server to do more of the work through specialised tools.
@@ -39,12 +40,13 @@ The intended setup is to host simple-obsidian-mcp on a server or NAS where your 
 - Raw Markdown reads, section outlines and bounded batch reads.
 - Paginated file/attachment discovery and literal AND search with typed YAML filters.
 - Create-only writes, revision-required full replacements, exact patches and literal appends.
+- Moves that never overwrite, and deletes that go to the vault's `.trash/` folder.
 - Targeted frontmatter updates, backlinks, tasks and create-only attachment uploads.
 - Read/write path policies, audit logging, multi-vault identity isolation and API-key/GitHub authentication.
 - Optional Canvas, Excalidraw, Kanban and Bases tool groups.
 - Daily-note and weekly-review prompts guided by user-authored vault conventions.
 
-There are **17 base tools, with no profiles or legacy aliases**. If you are switching
+There are **19 base tools, with no profiles or legacy aliases**. If you are switching
 from upstream, reconnect clients to refresh discovery. See the [interface contract](docs/mcp-surface-harmonization.md).
 
 ## Installation
@@ -161,8 +163,10 @@ for the two auth variants in detail.
 
 Set `ENABLE_CANVAS`, `ENABLE_EXCALIDRAW`, `ENABLE_KANBAN` or `ENABLE_BASES` to `true`
 to register the corresponding format group. All default to false. There is no
-focused/full selection. Delete, move, folder and bulk-edit MCP tools are not exposed,
-so `ALLOW_PERMANENT_DELETE` currently has no effect.
+focused/full selection. `move_file` and `delete_file` are always registered and follow
+`READ_ONLY` and the path rules like every other write. Permanent delete, trash restore,
+folder and bulk-edit MCP tools are not exposed, so `ALLOW_PERMANENT_DELETE` currently
+has no effect.
 
 ## Usage with Claude Code
 
@@ -226,12 +230,14 @@ For a home server where Cloudflare Tunnel is the only network entry point,
 use [`docker-compose.home-server.yml`](docker-compose.home-server.yml). It
 builds the MCP image from the checked-out source, bind-mounts the complete
 vault read-only, overlays only the two configured AI memory/output directories
-read-write, sets matching `WRITE_PATHS`, runs as the configured non-root
+and `.trash` read-write, sets matching `WRITE_PATHS`, runs as the configured non-root
 UID/GID, and publishes no host port. The MCP service is only on an internal
 network; `cloudflared` has that network plus a separate normal egress network
 so it can reach Cloudflare without making MCP externally reachable.
 
-Create the nested writable directories before starting it, set
+Create the nested writable directories, including `.trash` in the vault root, before
+starting it and make them writable by `PUID:PGID`. Docker creates a missing one owned
+by root, and `delete_file` then reports that `.trash` is not writable. Set
 `HOST_VAULT_PATH`, `AI_MEMORY_PATH`, `AI_OUTPUT_PATH`, `PUID`, `PGID`,
 `MCP_DATA_PATH`, `API_KEY`, `CLOUDFLARE_TUNNEL_TOKEN`, and a digest-pinned
 `CLOUDFLARED_IMAGE` (for example,
@@ -246,7 +252,10 @@ profile. Then run:
 docker compose -f docker-compose.home-server.yml up -d
 ```
 
-Folder/note trash, restore and move tools are not exposed by this interface.
+`delete_file` moves files into the vault's `.trash`. Agents still cannot read or write
+`.trash` directly, because the path rules deny it, so restore files by hand. Each writable
+directory is a separate mount, so moves between them and into `.trash` copy the file,
+check the copy, and only then remove the original.
 
 The static Compose checks are covered by the test suite. A real deployment
 test (Docker mount precedence, host UID/GID permissions, and the Cloudflare
@@ -469,6 +478,7 @@ inventing them.
 | Discovery | `list_files`, `search_files`, `list_attachments` |
 | Read | `read_file`, `read_files`, `read_frontmatter`, `get_file_outline`, `read_attachment` |
 | Write | `create_file`, `edit_file`, `append_file`, `patch_file`, `patch_frontmatter`, `add_attachment` |
+| Move and delete | `move_file`, `delete_file` |
 | Links and tasks | `get_backlinks`, `get_tasks` |
 
 `read_file` returns raw Markdown including YAML. `edit_file` replaces exactly that
@@ -476,6 +486,12 @@ content and requires `expectedRevision`. Incremental writes accept an optional
 revision; pass the one read. `append_file` inserts no separators, and `patch_file`
 requires a unique literal match unless `replaceAll=true`. Frontmatter arrays replace;
 use `remove` for key deletion. Attachments are read as base64 and uploaded create-only.
+
+`move_file` moves or renames one note or attachment, never overwrites, and keeps the file
+extension. It does not rewrite links; `linksToUpdate` lists the notes whose wikilinks the
+move breaks. `delete_file` moves one file to `.trash/` and never deletes permanently.
+Deleting Markdown requires `expectedRevision`. Neither works on folders, and empty folders
+stay behind when their files move.
 
 Listing uses `prefix`, search uses `pathPrefix`; both accept `limit` and `cursor`.
 Follow cursors until absent for exhaustive results. Search supports typed YAML
@@ -489,7 +505,7 @@ pagination semantics](docs/mcp-surface-harmonization.md).
 src/obsidian_mcp/
 ├── config.py          # env-based config and read/write security boundaries
 ├── server.py          # FastMCP entry point, authentication, optional formats
-├── canonical_server.py # the 17-tool MCP surface
+├── canonical_server.py # the 19-tool MCP surface
 ├── domain/
 │   ├── models.py      # Note dataclass (frontmatter, tags, wikilinks, tasks, …)
 │   ├── parser.py      # Markdown parser (YAML frontmatter, wikilinks, block refs, …)
@@ -534,7 +550,7 @@ uv run python scripts/run_local_smoke_test.py
 The runner chooses a free localhost port, creates a disposable vault and API
 key, starts and health-checks the server, then invokes `smoke_test_mcp.py`. The
 client lists tools, creates and reads a uniquely named note, overwrites it,
-verifies the bytes on disk, and confirms that a write outside `WRITE_PATHS` is
+verifies the bytes on disk, moves the note and then deletes it to `.trash/`, and confirms that a write outside `WRITE_PATHS` is
 rejected. The runner always stops the server and removes successful test data;
 pass `--keep` to retain the disposable vault and server log for inspection.
 

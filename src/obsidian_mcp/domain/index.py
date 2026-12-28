@@ -214,6 +214,27 @@ class VaultIndex:
                 results.update(self._backlinks.get(key, set()))
             return sorted(results)
 
+    def get_links_broken_by_move(self, old_path: str, new_path: str) -> list[str]:
+        """Return notes whose wikilinks name ``old_path`` in a way the move invalidates.
+
+        Links by bare filename keep working while the filename is unchanged,
+        and links by alias move with the note, so neither is reported.
+        """
+        self._assert_ready()
+
+        def names(path: str) -> tuple[set[str], set[str]]:
+            full = path.lower()
+            leaf = full.rsplit("/", 1)[-1]
+            if full.endswith(".md"):
+                return {full, full[:-3]}, {leaf, leaf[:-3]}
+            return {full}, {leaf}
+
+        old_full, old_leaf = names(old_path)
+        new_full, new_leaf = names(new_path)
+        broken = (old_full | old_leaf) - new_full - new_leaf
+        with self._lock:
+            return sorted({note for key in broken for note in self._backlinks.get(key, ())})
+
     def get_notes_by_tag(self, tag: str) -> list[str]:
         self._assert_ready()
         with self._lock:
