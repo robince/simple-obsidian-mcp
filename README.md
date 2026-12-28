@@ -43,7 +43,7 @@ The intended setup is to host simple-obsidian-mcp on a server or NAS where your 
 - Moves that never overwrite, and deletes that go to the vault's `.trash/` folder.
 - Targeted frontmatter updates, backlinks, tasks and create-only attachment uploads.
 - Read/write path policies, audit logging, multi-vault identity isolation and API-key/GitHub authentication.
-- Optional Canvas, Excalidraw, Kanban and Bases tool groups.
+- Optional Canvas and Bases tool groups.
 - Daily-note and weekly-review prompts guided by user-authored vault conventions.
 
 There are **19 base tools, with no profiles or legacy aliases**. If you are switching
@@ -163,9 +163,10 @@ for the two auth variants in detail.
 
 ### Optional format tools
 
-Set `ENABLE_CANVAS`, `ENABLE_EXCALIDRAW`, `ENABLE_KANBAN` or `ENABLE_BASES` to `true`
-to register the corresponding format group. All default to false. There is no
-focused/full selection. `move_file` and `delete_file` are always registered and follow
+Set `ENABLE_CANVAS` or `ENABLE_BASES` to `true` to register tools for `.canvas` or
+`.base` files, which the base tools cannot list or write. Both default to false.
+Kanban boards and Excalidraw drawings are Markdown files, so use the base tools for them.
+There is no focused/full selection. `move_file` and `delete_file` are always registered and follow
 `READ_ONLY` and the path rules like every other write. Permanent delete, trash restore,
 folder and bulk-edit MCP tools are not exposed, so `ALLOW_PERMANENT_DELETE` currently
 has no effect.
@@ -576,8 +577,6 @@ src/obsidian_mcp/
     ├── audit.py       # write audit log
     ├── lint.py        # frontmatter schema check used by scripts/health_check.py
     ├── canvas.py      # Obsidian Canvas (.canvas JSON) tools
-    ├── excalidraw.py  # Obsidian Excalidraw (*.excalidraw.md) tools
-    ├── kanban.py      # Obsidian Kanban plugin tools
     ├── bases.py       # Obsidian Bases (.base YAML) tools
     └── prompts.py     # MCP Prompts (weekly_review, daily_note)
 ```

@@ -15,8 +15,6 @@ from obsidian_mcp.tools import canonical as c
 from obsidian_mcp.tools.attachments import write_attachment_bytes
 from obsidian_mcp.tools.bases import read_base, write_base
 from obsidian_mcp.tools.canvas import read_canvas, write_canvas
-from obsidian_mcp.tools.excalidraw import read_excalidraw, write_excalidraw
-from obsidian_mcp.tools.kanban import create_kanban_board, read_kanban
 
 
 def _configure_scoped_policy(monkeypatch, lock_path=None):
@@ -42,9 +40,7 @@ def _configure_scoped_policy(monkeypatch, lock_path=None):
         ("move_file_to", lambda: c.move_file("allowed/template.md", "outside-new.md")),
         ("http_upload", lambda: write_attachment_bytes("outside.pdf", b"x")),
         ("write_canvas", lambda: write_canvas("outside.canvas")),
-        ("write_excalidraw", lambda: write_excalidraw("outside.excalidraw.md")),
         ("write_base", lambda: write_base("outside.base")),
-        ("create_kanban_board", lambda: create_kanban_board("outside.md", ["Todo"])),
     ],
 )
 def test_every_mutation_group_rejects_out_of_scope_path(
@@ -70,9 +66,7 @@ def test_every_mutation_group_rejects_out_of_scope_path(
         ("get_file_outline", lambda: c.get_file_outline("denied/secret.md")),
         ("read_attachment", lambda: c.read_attachment("denied/secret.pdf")),
         ("read_canvas", lambda: read_canvas("denied/secret.canvas")),
-        ("read_excalidraw", lambda: read_excalidraw("denied/secret.excalidraw.md")),
         ("read_base", lambda: read_base("denied/secret.base")),
-        ("read_kanban", lambda: read_kanban("denied/secret.md")),
     ],
 )
 def test_every_read_group_rejects_denied_path(name, operation, tmp_path, vault_factory, monkeypatch):
@@ -81,7 +75,6 @@ def test_every_read_group_rejects_denied_path(name, operation, tmp_path, vault_f
             "denied/secret.md": "# secret\n",
             "denied/secret.pdf": "not really a pdf",
             "denied/secret.canvas": "{}",
-            "denied/secret.excalidraw.md": "# secret",
             "denied/secret.base": "views: []",
         }
     )

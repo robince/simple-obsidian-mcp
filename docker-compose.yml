@@ -28,8 +28,6 @@ services:
       # Optional plugin-format tool groups — each disabled by default (opt-in).
       # See .env.example for details.
       - ENABLE_CANVAS=${ENABLE_CANVAS:-false}
-      - ENABLE_EXCALIDRAW=${ENABLE_EXCALIDRAW:-false}
-      - ENABLE_KANBAN=${ENABLE_KANBAN:-false}
       - ENABLE_BASES=${ENABLE_BASES:-false}
       - API_KEY=${API_KEY:-}
       - PUBLIC_BASE_URL=${PUBLIC_BASE_URL:-}

@@ -591,6 +591,9 @@ class VaultStorage:
                 raise RevisionConflictError(target.relative, expected, current)
             if expected is not None and (current is None or current.token != expected):
                 raise RevisionConflictError(target.relative, expected, current)
+            if current is not None and current.sha256 == hashlib.sha256(data).hexdigest():
+                # Nothing to change, so do not wake file watchers and sync clients.
+                return current
             effective_create_only = create_only or current is None
             existing_mode = None
             if current is not None:

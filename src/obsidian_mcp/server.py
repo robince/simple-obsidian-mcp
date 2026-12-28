@@ -25,6 +25,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
 from . import canonical_server
+from .canonical_server import tool_annotations
 from .config import (
     ConfigError,
     get_config,
@@ -53,19 +54,6 @@ from .tools.attachments import (
 from .tools.bases import list_bases, patch_base, read_base, write_base
 from .tools.canonical import error_data
 from .tools.canvas import list_canvases, patch_canvas, read_canvas, write_canvas
-from .tools.excalidraw import (
-    list_excalidraw,
-    patch_excalidraw,
-    read_excalidraw,
-    write_excalidraw,
-)
-from .tools.kanban import (
-    add_kanban_card,
-    create_kanban_board,
-    delete_kanban_card,
-    move_kanban_card,
-    read_kanban,
-)
 from .tools.prompts import daily_note_prompt, weekly_review_prompt
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s %(message)s")
@@ -432,8 +420,6 @@ mcp.add_middleware(VaultResolutionMiddleware())
 @dataclass(frozen=True)
 class _FeatureFlags:
     enable_canvas: bool
-    enable_excalidraw: bool
-    enable_kanban: bool
     enable_bases: bool
 
     @classmethod
@@ -444,8 +430,6 @@ class _FeatureFlags:
 
         return cls(
             enable_canvas=enabled("ENABLE_CANVAS"),
-            enable_excalidraw=enabled("ENABLE_EXCALIDRAW"),
-            enable_kanban=enabled("ENABLE_KANBAN"),
             enable_bases=enabled("ENABLE_BASES"),
         )
 
@@ -657,18 +641,18 @@ async def attachment_route(request: Request) -> Response:
 
 if _feature_flags.enable_canvas:
 
-    @mcp.tool()
+    @mcp.tool(title="List canvases", annotations=tool_annotations())
     def list_canvases_tool(vault: str | None = None) -> list[str]:
         """List Canvas paths without reading their nodes or edges."""
         return list_canvases()
 
-    @mcp.tool()
+    @mcp.tool(title="Read canvas", annotations=tool_annotations())
     def read_canvas_tool(path: str, vault: str | None = None) -> dict:
         """Read and return one complete Canvas structure.
         Returns {path, nodes: [...], edges: [...], revision}."""
         return read_canvas(path)
 
-    @mcp.tool()
+    @mcp.tool(title="Create or replace canvas", annotations=tool_annotations(write=True))
     @_mutation_boundary
     def write_canvas_tool(
         path: str,
@@ -692,7 +676,7 @@ if _feature_flags.enable_canvas:
             create_only=create_only,
         )
 
-    @mcp.tool()
+    @mcp.tool(title="Edit canvas", annotations=tool_annotations(write=True))
     @_mutation_boundary
     def patch_canvas_tool(
         path: str,
@@ -721,188 +705,25 @@ if _feature_flags.enable_canvas:
         )
 
 
-# ── Excalidraw ────────────────────────────────────────────────────────────────
-
-if _feature_flags.enable_excalidraw:
-
-    @mcp.tool()
-    def list_excalidraw_tool(vault: str | None = None) -> list[str]:
-        """List Excalidraw paths without reading their scene data."""
-        return list_excalidraw()
-
-    @mcp.tool()
-    def read_excalidraw_tool(path: str, vault: str | None = None) -> dict:
-        """Read and return one complete Excalidraw scene.
-        Returns {path, elements, app_state, files, revision}."""
-        return read_excalidraw(path)
-
-    @mcp.tool()
-    @_mutation_boundary
-    def write_excalidraw_tool(
-        path: str,
-        elements: list[dict] | None = None,
-        app_state: dict | None = None,
-        expected_revision: str | None = None,
-        create_only: bool = False,
-        vault: str | None = None,
-    ) -> dict:
-        """Create or fully overwrite an Excalidraw scene. Prefer
-        patch_excalidraw_tool for targeted element edits. Full-file mutation
-        with no dry-run preview.
-        Element fields: type ('rectangle'|'ellipse'|'text'|'arrow'|'freedraw'|...), x, y,
-        width, height. Element 'id' is auto-generated if omitted.
-        Returns {path, status, elements, revision}."""
-        return write_excalidraw(
-            path,
-            elements=elements,
-            app_state=app_state,
-            index=_index,
-            expected_revision=expected_revision,
-            create_only=create_only,
-        )
-
-    @mcp.tool()
-    @_mutation_boundary
-    def patch_excalidraw_tool(
-        path: str,
-        add_elements: list[dict] | None = None,
-        update_elements: list[dict] | None = None,
-        delete_element_ids: list[str] | None = None,
-        expected_revision: str | None = None,
-        vault: str | None = None,
-    ) -> dict:
-        """Target element changes in one existing Excalidraw scene. Prefer this
-        over a full scene write when preserving unspecified elements. The tool
-        reads and atomically rewrites one file; no dry-run preview.
-        update_elements: each dict must include 'id'.
-        Returns {path, status, elements, revision}."""
-        return patch_excalidraw(
-            path,
-            add_elements=add_elements,
-            update_elements=update_elements,
-            delete_element_ids=delete_element_ids,
-            index=_index,
-            expected_revision=expected_revision,
-        )
-
-
-# ── Kanban ────────────────────────────────────────────────────────────────────
-
-if _feature_flags.enable_kanban:
-
-    @mcp.tool()
-    def read_kanban_tool(path: str, vault: str | None = None) -> dict:
-        """Read and return one complete Kanban board (requires kanban-plugin
-        in frontmatter).
-        Returns {path, plugin, columns: [...], total_cards, revision}."""
-        return read_kanban(path)
-
-    @mcp.tool()
-    @_mutation_boundary
-    def create_kanban_board_tool(
-        path: str,
-        columns: list[str],
-        expected_revision: str | None = None,
-        create_only: bool = False,
-        vault: str | None = None,
-    ) -> dict:
-        """Create or fully replace a Kanban board with the given columns.
-        Prefer the card tools for changes to an existing board. Full-file
-        mutation with no dry-run preview.
-        Returns {path, status, columns, revision}."""
-        return create_kanban_board(
-            path,
-            columns,
-            index=_index,
-            expected_revision=expected_revision,
-            create_only=create_only,
-        )
-
-    @mcp.tool()
-    @_mutation_boundary
-    def add_kanban_card_tool(
-        path: str,
-        column: str,
-        text: str,
-        done: bool = False,
-        expected_revision: str | None = None,
-        vault: str | None = None,
-    ) -> dict:
-        """Add one card without supplying the full board. Reads and atomically
-        rewrites one board; no dry-run preview. The card is inserted at the top.
-        Returns {path, status, column, card, done, revision}."""
-        return add_kanban_card(
-            path,
-            column,
-            text,
-            done=done,
-            index=_index,
-            expected_revision=expected_revision,
-        )
-
-    @mcp.tool()
-    @_mutation_boundary
-    def move_kanban_card_tool(
-        path: str,
-        card_text: str,
-        from_column: str,
-        to_column: str,
-        done: bool | None = None,
-        expected_revision: str | None = None,
-        vault: str | None = None,
-    ) -> dict:
-        """Move one existing card without supplying the full board. Reads and
-        atomically rewrites one board; no dry-run preview. done=true/false
-        updates the tick state.
-        Returns {path, status, card, from, to, revision}."""
-        return move_kanban_card(
-            path,
-            card_text,
-            from_column,
-            to_column,
-            done=done,
-            index=_index,
-            expected_revision=expected_revision,
-        )
-
-    @mcp.tool()
-    @_mutation_boundary
-    def delete_kanban_card_tool(
-        path: str,
-        card_text: str,
-        column: str | None = None,
-        expected_revision: str | None = None,
-        vault: str | None = None,
-    ) -> dict:
-        """Delete one card without supplying the full board. Reads and
-        atomically rewrites one board; no dry-run preview. column limits the
-        search to one column.
-        Returns {path, status, card, revision}."""
-        return delete_kanban_card(
-            path,
-            card_text,
-            column=column,
-            index=_index,
-            expected_revision=expected_revision,
-        )
-
-
 # ── Bases ─────────────────────────────────────────────────────────────────────
 
 if _feature_flags.enable_bases:
 
-    @mcp.tool()
+    @mcp.tool(title="List Bases", annotations=tool_annotations())
     def list_bases_tool(vault: str | None = None) -> list[str]:
         """List Base paths without reading their definitions."""
         return list_bases()
 
-    @mcp.tool()
+    @mcp.tool(title="Read Base", annotations=tool_annotations())
     def read_base_tool(path: str, vault: str | None = None) -> dict:
         """Read and return one complete Base definition.
         Returns {path, filters, formulas, properties, views, revision}."""
         return read_base(path)
 
-    @mcp.tool()
+    @mcp.tool(
+        title="Create or replace Base",
+        annotations=tool_annotations(write=True, idempotent=True),
+    )
     @_mutation_boundary
     def write_base_tool(
         path: str,
@@ -935,7 +756,7 @@ if _feature_flags.enable_bases:
             create_only=create_only,
         )
 
-    @mcp.tool()
+    @mcp.tool(title="Edit Base", annotations=tool_annotations(write=True))
     @_mutation_boundary
     def patch_base_tool(
         path: str,

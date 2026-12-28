@@ -37,8 +37,6 @@ services:
       EXCLUDE_PATHS: "private/,.obsidian/,.trash/"
       API_KEY: "${API_KEY:?set API_KEY in .env}"
       ENABLE_CANVAS: "${ENABLE_CANVAS:-false}"
-      ENABLE_EXCALIDRAW: "${ENABLE_EXCALIDRAW:-false}"
-      ENABLE_KANBAN: "${ENABLE_KANBAN:-false}"
       ENABLE_BASES: "${ENABLE_BASES:-false}"
     volumes:
       - "${HOST_VAULT_PATH:?set HOST_VAULT_PATH in .env}:/vault:ro"
