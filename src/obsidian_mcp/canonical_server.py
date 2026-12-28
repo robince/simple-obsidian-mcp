@@ -49,10 +49,26 @@ def result(data, *, is_error=False):
     )
 
 
+def tool_annotations(*, write=False, destructive=True, idempotent=False) -> ToolAnnotations:
+    """Describe a tool's worst case. The defaults for writes are the cautious ones.
+
+    destructive=False means the write only ever adds content. idempotent=True means
+    that repeating a call with the same arguments leaves the vault as the first call
+    left it, even if the repeat returns an error; clients may use it to retry after a
+    lost response. A tool that qualifies only for some arguments does not qualify.
+    """
+    return ToolAnnotations(
+        readOnlyHint=not write,
+        destructiveHint=write and destructive,
+        idempotentHint=not write or idempotent,
+        openWorldHint=False,
+    )
+
+
 def register(mcp, index, list_vaults_impl) -> dict[str, set[str]]:
     arguments = {}
 
-    def tool(*, write=False, destructive=False):
+    def tool(title, **hints):
         def decorate(function):
             arguments[function.__name__] = set(inspect.signature(function).parameters)
 
@@ -68,12 +84,8 @@ def register(mcp, index, list_vaults_impl) -> dict[str, set[str]]:
             registered = FunctionTool.from_function(
                 boundary,
                 run_in_thread=True,
-                annotations=ToolAnnotations(
-                    readOnlyHint=not write,
-                    destructiveHint=destructive,
-                    idempotentHint=not write,
-                    openWorldHint=False,
-                ),
+                title=title,
+                annotations=tool_annotations(**hints),
             )
             registered.parameters["additionalProperties"] = False
             mcp.add_tool(registered)
@@ -81,12 +93,12 @@ def register(mcp, index, list_vaults_impl) -> dict[str, set[str]]:
 
         return decorate
 
-    @tool()
+    @tool("List vaults")
     def list_vaults() -> dict:
         """List authorized vault names, descriptions and defaults. Select vault explicitly when ambiguous."""
         return {"vaults": list_vaults_impl()}
 
-    @tool()
+    @tool("List notes")
     def list_files(
         prefix: c.PrefixArg = "",
         limit: c.ListLimit = 50,
@@ -96,7 +108,7 @@ def register(mcp, index, list_vaults_impl) -> dict[str, set[str]]:
         """List Markdown files recursively by prefix. Returns path, sizeBytes, modifiedAt and an optional continuation cursor; prefix ending / selects a subtree. Read files to obtain content revisions."""
         return c.list_page(prefix, limit, cursor)
 
-    @tool()
+    @tool("List attachments")
     def list_attachments(
         prefix: c.PrefixArg = "",
         limit: c.ListLimit = 50,
@@ -106,7 +118,7 @@ def register(mcp, index, list_vaults_impl) -> dict[str, set[str]]:
         """List eligible non-Markdown attachments with metadata and optional cursor. Follow cursors for exhaustive results. Read attachments to obtain content revisions."""
         return c.list_page(prefix, limit, cursor, attachment=True)
 
-    @tool()
+    @tool("Search notes")
     def search_files(
         query: str | None = None,
         filters: c.Filters | None = None,
@@ -119,7 +131,7 @@ def register(mcp, index, list_vaults_impl) -> dict[str, set[str]]:
         """Search literal AND terms and/or typed YAML filters. Select returned properties; tags cover frontmatter only. Follow cursor until absent; changed results return cursor_expired. Report incomplete coverage."""
         return c.search_files(query, filters, properties, pathPrefix, limit, cursor)
 
-    @tool()
+    @tool("Read note")
     def read_file(
         path: c.PathArg,
         startLine: c.LineArg | None = None,
@@ -130,39 +142,39 @@ def register(mcp, index, list_vaults_impl) -> dict[str, set[str]]:
         """Read raw Markdown including YAML, optionally an inclusive one-based range pinned to expectedRevision. Partial reads are never full replacement content. Whole note limit: 512000 bytes."""
         return c.read_file(path, startLine, endLine, expectedRevision)
 
-    @tool()
+    @tool("Read several notes")
     def read_files(files: c.Batch, vault: str | None = None) -> dict:
         """Read 1-10 selected files independently, with per-item errors/omissions and a 1 MiB combined budget. Requests support ranges and expectedRevision; not a snapshot."""
         return c.read_files(files)
 
-    @tool()
+    @tool("Get note outline")
     def get_file_outline(path: c.PathArg, vault: str | None = None) -> dict:
         """Get Markdown headings, section ranges and revision; use these with read_file for a section."""
         return c.get_file_outline(path)
 
-    @tool()
+    @tool("Read note properties")
     def read_frontmatter(path: c.PathArg, vault: str | None = None) -> dict:
         """Read JSON-compatible YAML properties and revision without the body. Invalid YAML is an error."""
         return c.read_frontmatter(path)
 
-    @tool()
+    @tool("Read attachment")
     def read_attachment(path: c.PathArg, vault: str | None = None) -> dict:
         """Read any permitted, visible non-Markdown file as contentBase64 with revision, MIME type and size. Limit 512000 decoded bytes."""
         return c.read_attachment(path)
 
-    @tool(write=True)
+    @tool("Create note", write=True, destructive=False, idempotent=True)
     def create_file(path: c.PathArg, content: str, vault: str | None = None) -> dict:
         """Create exact Markdown, including permitted parent folders. Never overwrite; omit duplicate title H1 unless requested."""
         return c.create_file(path, content, index)
 
-    @tool(write=True, destructive=True)
+    @tool("Replace note content", write=True, idempotent=True)
     def edit_file(
         path: c.PathArg, content: str, expectedRevision: c.RevisionArg, vault: str | None = None
     ) -> dict:
         """Replace the entire existing file after a complete read. Requires its revision; omitted YAML is removed. Prefer patch_file for small edits."""
         return c.edit_file(path, content, expectedRevision, index)
 
-    @tool(write=True)
+    @tool("Append to note", write=True, destructive=False)
     def append_file(
         path: c.PathArg,
         content: str,
@@ -172,7 +184,7 @@ def register(mcp, index, list_vaults_impl) -> dict[str, set[str]]:
         """Append literal text to an existing note; include your own separators. Supply the observed revision; never blindly retry an append."""
         return c.append_file(path, content, expectedRevision, index)
 
-    @tool(write=True, destructive=True)
+    @tool("Replace text in note", write=True)
     def patch_file(
         path: c.PathArg,
         oldText: str,
@@ -184,7 +196,7 @@ def register(mcp, index, list_vaults_impl) -> dict[str, set[str]]:
         """Replace unique exact text; reject ambiguous matches unless replaceAll=true. No regex or escape interpretation. Supply the observed revision."""
         return c.patch_file(path, oldText, newText, replaceAll, expectedRevision, index)
 
-    @tool(write=True, destructive=True)
+    @tool("Update note properties", write=True, idempotent=True)
     def patch_frontmatter(
         path: c.PathArg,
         updates: c.Updates,
@@ -195,7 +207,7 @@ def register(mcp, index, list_vaults_impl) -> dict[str, set[str]]:
         """Set/remove top-level YAML keys, preserving the body. Arrays replace; null is a value. Reject invalid YAML. Other keys keep their exact text; comments on edited lines are dropped. Supply the observed revision."""
         return c.patch_frontmatter(path, updates, remove, expectedRevision, index)
 
-    @tool(write=True, destructive=True)
+    @tool("Move or rename file", write=True, idempotent=True)
     def move_file(
         path: c.PathArg,
         newPath: c.PathArg,
@@ -205,7 +217,7 @@ def register(mcp, index, list_vaults_impl) -> dict[str, set[str]]:
         """Move or rename one note or attachment to a full new path. Never overwrite; the extension must stay the same and permitted parent folders are created. Links are not rewritten: linksToUpdate lists notes whose wikilinks to the old path or name need patch_file."""
         return c.move_file(path, newPath, expectedRevision, index)
 
-    @tool(write=True, destructive=True)
+    @tool("Move file to trash", write=True, idempotent=True)
     def delete_file(
         path: c.PathArg,
         expectedRevision: c.RevisionArg | None = None,
@@ -214,12 +226,12 @@ def register(mcp, index, list_vaults_impl) -> dict[str, set[str]]:
         """Move one note or attachment to the vault's .trash folder; never deletes permanently. Markdown requires the revision you read. Returns trashPath so the user can restore it by hand."""
         return c.delete_file(path, expectedRevision, index)
 
-    @tool(write=True)
+    @tool("Add attachment", write=True, destructive=False, idempotent=True)
     def add_attachment(path: c.PathArg, contentBase64: str, vault: str | None = None) -> dict:
         """Create an allowed attachment from base64 without overwriting. Permitted parent directories are implicit."""
         return c.add_attachment(path, contentBase64)
 
-    @tool()
+    @tool("Get backlinks")
     def get_backlinks(path: c.PathArg, vault: str | None = None) -> dict:
         """Find indexed incoming note links (filesystem-specific)."""
         # Validate the target as well as the policy-scoped source index.
@@ -228,7 +240,7 @@ def register(mcp, index, list_vaults_impl) -> dict[str, set[str]]:
         path = VaultStorage.from_config().resolve_read(path).relative
         return {"backlinks": query_backlinks(path, index)}
 
-    @tool()
+    @tool("Get tasks")
     def get_tasks(
         status: Literal["open", "done", "all"] = "open",
         folder: str = "",

@@ -25,6 +25,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
 from . import canonical_server
+from .canonical_server import tool_annotations
 from .config import (
     ConfigError,
     get_config,
@@ -640,18 +641,18 @@ async def attachment_route(request: Request) -> Response:
 
 if _feature_flags.enable_canvas:
 
-    @mcp.tool()
+    @mcp.tool(title="List canvases", annotations=tool_annotations())
     def list_canvases_tool(vault: str | None = None) -> list[str]:
         """List Canvas paths without reading their nodes or edges."""
         return list_canvases()
 
-    @mcp.tool()
+    @mcp.tool(title="Read canvas", annotations=tool_annotations())
     def read_canvas_tool(path: str, vault: str | None = None) -> dict:
         """Read and return one complete Canvas structure.
         Returns {path, nodes: [...], edges: [...], revision}."""
         return read_canvas(path)
 
-    @mcp.tool()
+    @mcp.tool(title="Create or replace canvas", annotations=tool_annotations(write=True))
     @_mutation_boundary
     def write_canvas_tool(
         path: str,
@@ -675,7 +676,7 @@ if _feature_flags.enable_canvas:
             create_only=create_only,
         )
 
-    @mcp.tool()
+    @mcp.tool(title="Edit canvas", annotations=tool_annotations(write=True))
     @_mutation_boundary
     def patch_canvas_tool(
         path: str,
@@ -708,18 +709,21 @@ if _feature_flags.enable_canvas:
 
 if _feature_flags.enable_bases:
 
-    @mcp.tool()
+    @mcp.tool(title="List Bases", annotations=tool_annotations())
     def list_bases_tool(vault: str | None = None) -> list[str]:
         """List Base paths without reading their definitions."""
         return list_bases()
 
-    @mcp.tool()
+    @mcp.tool(title="Read Base", annotations=tool_annotations())
     def read_base_tool(path: str, vault: str | None = None) -> dict:
         """Read and return one complete Base definition.
         Returns {path, filters, formulas, properties, views, revision}."""
         return read_base(path)
 
-    @mcp.tool()
+    @mcp.tool(
+        title="Create or replace Base",
+        annotations=tool_annotations(write=True, idempotent=True),
+    )
     @_mutation_boundary
     def write_base_tool(
         path: str,
@@ -752,7 +756,7 @@ if _feature_flags.enable_bases:
             create_only=create_only,
         )
 
-    @mcp.tool()
+    @mcp.tool(title="Edit Base", annotations=tool_annotations(write=True))
     @_mutation_boundary
     def patch_base_tool(
         path: str,

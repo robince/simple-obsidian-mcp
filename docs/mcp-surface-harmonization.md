@@ -24,6 +24,24 @@ and `{tasks: [...]}`. Existing Python helpers are implementation details, not a
 supported legacy MCP surface. The old delete/move/folder/bulk
 flags no longer register tools; `move_file` and `delete_file` need no flag.
 
+## Tool annotations
+
+Every tool, including the optional format tools, has a display `title` and sets all
+four MCP hints. Hints describe the worst case for any arguments, and `openWorldHint`
+is always false because tools only touch the vault.
+
+| Hints | Tools |
+|---|---|
+| Read-only | All list, search, read and get tools |
+| Additive, safe to repeat | `create_file`, `add_attachment` |
+| Additive, not safe to repeat | `append_file` |
+| Destructive, safe to repeat | `edit_file`, `patch_frontmatter`, `move_file`, `delete_file`, `write_base_tool` |
+| Destructive, not safe to repeat | `patch_file`, `write_canvas_tool`, `patch_canvas_tool`, `patch_base_tool` |
+
+Safe to repeat (`idempotentHint`) means that a second identical call leaves the vault
+unchanged, although it may return an error such as `revision_conflict`. Hints are
+advisory: `READ_ONLY`, authentication and path rules are what enforce access.
+
 ## Raw reads and literal edits
 
 `read_file(path, startLine?, endLine?, expectedRevision?, vault?)` returns
