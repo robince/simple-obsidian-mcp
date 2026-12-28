@@ -112,6 +112,8 @@ class VaultIndex:
                     if candidate.relative.lower().endswith(".md") and not self._is_excluded(candidate.relative):
                         self.update(candidate.relative)
                 return
+            if not rel.lower().endswith(".md"):
+                return
             raw, revision = self._storage.read_text_with_revision(rel)
             note = parse_note(raw, path=rel)
             self.remove(rel)

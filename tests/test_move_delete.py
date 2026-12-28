@@ -164,6 +164,25 @@ def test_move_reports_embeds_of_a_renamed_attachment(writable, tmp_path):
     assert c.move_file("img/pic.png", "img/new.png", index=idx)["linksToUpdate"] == ["n.md"]
 
 
+def test_moved_attachment_is_never_read_or_indexed_as_a_note(writable, tmp_path, monkeypatch):
+    from obsidian_mcp.tools.query import get_tasks
+
+    idx = writable({"n.md": "note"})
+    (tmp_path / "list.txt").write_text("- [ ] not a note task #tag [[n]]")
+    read = []
+    real_read = fs.VaultStorage.read_text_with_revision
+    monkeypatch.setattr(
+        fs.VaultStorage,
+        "read_text_with_revision",
+        lambda self, path: read.append(path) or real_read(self, path),
+    )
+    c.move_file("list.txt", "files/list.txt", index=idx)
+    assert read == []
+    assert idx.get_all_notes() == {"n.md"}
+    assert get_tasks(idx) == []
+    assert idx.get_backlinks("n.md") == []
+
+
 def test_move_never_overwrites(writable, tmp_path):
     writable({"a.md": "a", "b.md": "b"})
     with pytest.raises(c.Problem, match="already exists.*nothing was moved"):
