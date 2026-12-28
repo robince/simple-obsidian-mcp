@@ -1,5 +1,5 @@
 [project]
-name = "obsidian-remote-mcp"
+name = "simple-obsidian-mcp"
 version = "1.2.0"
 description = "MCP server for Obsidian vaults with a small, raw Markdown tool surface"
 readme = "README.md"
@@ -20,6 +20,8 @@ Repository = "https://github.com/robince/obsidian-mcp"
 Upstream = "https://github.com/ykoellmann/obsidian-mcp"
 
 [project.scripts]
+simple-obsidian-mcp = "obsidian_mcp.server:main"
+# Former name, kept so that existing client configurations keep working.
 obsidian-remote-mcp = "obsidian_mcp.server:main"
 
 [build-system]

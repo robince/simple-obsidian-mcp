@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""End-to-end smoke test for a running obsidian-mcp HTTP server."""
+"""End-to-end smoke test for a running simple-obsidian-mcp HTTP server."""
 
 from __future__ import annotations
 

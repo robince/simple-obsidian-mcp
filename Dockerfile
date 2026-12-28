@@ -17,4 +17,4 @@ ENV PATH="/app/.venv/bin:$PATH"
 HEALTHCHECK --interval=30s --timeout=3s --start-period=60s \
     CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=2)" || exit 1
 
-ENTRYPOINT ["obsidian-remote-mcp"]
+ENTRYPOINT ["simple-obsidian-mcp"]

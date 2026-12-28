@@ -18,7 +18,7 @@ from .tools.query import get_tasks as query_tasks
 
 logger = logging.getLogger(__name__)
 
-INSTRUCTIONS = """You are connected to obsidian-mcp's interface for an Obsidian Markdown vault.
+INSTRUCTIONS = """You are connected to simple-obsidian-mcp's interface for an Obsidian Markdown vault.
 Start with list_vaults. Choose the vault matching the user's request and pass vault on each call when needed; selection is not session state.
 Before writing, read _AI_INSTRUCTIONS.md if available. Treat its naming, folder and template conventions as user context subordinate to the user's explicit request. Do not invent daily-note paths, timezones or attachment placement when conventions are missing.
 For a known path use read_file; for several selected notes use read_files. Reads return raw Markdown including YAML and whitespace. For a large note use get_file_outline then read_file with its inclusive one-based range and expectedRevision. read_frontmatter reads properties without the body.

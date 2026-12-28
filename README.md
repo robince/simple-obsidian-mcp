@@ -1,4 +1,4 @@
-# obsidian-mcp
+# simple-obsidian-mcp
 
 An MCP (Model Context Protocol) server for [Obsidian](https://obsidian.md) vaults. Connects Claude (or any MCP client) directly to your vault to read, write and search raw Markdown notes.
 
@@ -18,11 +18,11 @@ Use this fork if you want a small tool list and an agent that works on plain Mar
 
 Upstream changes are not merged automatically. The `obsidian-remote-mcp` package on PyPI and the `ghcr.io/ykoellmann/obsidian-mcp` image are upstream's, so install this fork from source as shown below.
 
-## Why obsidian-mcp?
+## Why simple-obsidian-mcp?
 
-The official Obsidian MCP plugin requires the Obsidian desktop app to be running and only works on the same machine. **obsidian-mcp is a standalone server** — no Obsidian app needed.
+The official Obsidian MCP plugin requires the Obsidian desktop app to be running and only works on the same machine. **simple-obsidian-mcp is a standalone server** — no Obsidian app needed.
 
-The intended setup is to host obsidian-mcp on a server or NAS where your vault is continuously synced (via [Syncthing](https://syncthing.net), [git](https://github.com/denolehov/obsidian-git), [rclone](https://rclone.org), or [Obsidian Sync](https://obsidian.md/sync)). Claude then connects to that server over the network, so:
+The intended setup is to host simple-obsidian-mcp on a server or NAS where your vault is continuously synced (via [Syncthing](https://syncthing.net), [git](https://github.com/denolehov/obsidian-git), [rclone](https://rclone.org), or [Obsidian Sync](https://obsidian.md/sync)). Claude then connects to that server over the network, so:
 
 - **Always up to date** — the server sees every change your Obsidian app writes, immediately
 - **Access from anywhere** — connect from Claude Desktop, Claude Code, or any MCP client on any machine, without the vault being present locally
@@ -49,15 +49,16 @@ from upstream, reconnect clients to refresh discovery. See the [interface contra
 
 ## Installation
 
-The command is still called `obsidian-remote-mcp`. Do not run `uvx obsidian-remote-mcp`
-on its own, because that installs upstream's package from PyPI.
+The command is `simple-obsidian-mcp`. The former name, `obsidian-remote-mcp`, still works
+as an alias when this project is installed. Do not run `uvx obsidian-remote-mcp` on its own,
+because that installs upstream's package from PyPI. This fork is not published on PyPI.
 
 **From source (recommended, uses the tested versions in `uv.lock`):**
 ```bash
 git clone https://github.com/robince/obsidian-mcp.git
 cd obsidian-mcp
 uv sync
-VAULT_PATH=/your/vault uv run obsidian-remote-mcp
+VAULT_PATH=/your/vault uv run simple-obsidian-mcp
 ```
 
 **Via Docker (no Python needed), from the cloned repository:**
@@ -67,7 +68,7 @@ docker compose up -d --build   # see docker-compose.yml
 
 **Via uvx (no clone needed):**
 ```bash
-VAULT_PATH=/your/vault uvx --from git+https://github.com/robince/obsidian-mcp obsidian-remote-mcp
+VAULT_PATH=/your/vault uvx --from git+https://github.com/robince/obsidian-mcp simple-obsidian-mcp
 ```
 
 ## Configuration
@@ -168,7 +169,7 @@ Add to your MCP config (e.g. `~/.claude/mcp.json`):
   "mcpServers": {
     "obsidian": {
       "command": "uv",
-      "args": ["--directory", "/path/to/obsidian-mcp", "run", "obsidian-remote-mcp"],
+      "args": ["--directory", "/path/to/obsidian-mcp", "run", "simple-obsidian-mcp"],
       "env": {
         "VAULT_PATH": "/path/to/your/obsidian/vault"
       }
@@ -186,7 +187,7 @@ Add to `claude_desktop_config.json`:
   "mcpServers": {
     "obsidian": {
       "command": "uv",
-      "args": ["--directory", "/path/to/obsidian-mcp", "run", "obsidian-remote-mcp"],
+      "args": ["--directory", "/path/to/obsidian-mcp", "run", "simple-obsidian-mcp"],
       "env": {
         "VAULT_PATH": "/path/to/your/obsidian/vault"
       }
@@ -262,7 +263,7 @@ the sidecar; rebuild the MCP service after source changes with
 
 ## Remote Setup (Recommended)
 
-Run obsidian-mcp on a server and connect to it remotely. Network transports
+Run simple-obsidian-mcp on a server and connect to it remotely. Network transports
 (`sse`/`streamable-http`) need at least one of the two auth variants below —
 **API key** and **GitHub OAuth** are independent and can be used at the same
 time: keep the API key for Claude Code/Desktop/curl while adding OAuth only
@@ -293,7 +294,7 @@ more robust choice and works identically for this bearer-key setup.)
 
 **3. Start:**
 ```bash
-docker compose up -d   # or: uv run obsidian-remote-mcp
+docker compose up -d   # or: uv run simple-obsidian-mcp
 ```
 
 **4. Connect from your MCP client** (anywhere on the network):
@@ -315,7 +316,7 @@ docker compose up -d   # or: uv run obsidian-remote-mcp
 
 claude.ai's "Custom Connector" UI only has fields for OAuth (Authorization
 URL, Token URL, Client ID/Secret) — no field for a bearer token or custom
-header. obsidian-mcp handles the whole OAuth protocol for you (discovery
+header. simple-obsidian-mcp handles the whole OAuth protocol for you (discovery
 endpoints, PKCE, token exchange); you only ever hand claude.ai your server's
 URL.
 
@@ -346,7 +347,7 @@ GitHub account.
 
 **3. Start:**
 ```bash
-docker compose up -d   # or: uv run obsidian-remote-mcp
+docker compose up -d   # or: uv run simple-obsidian-mcp
 ```
 
 **4. Connect from claude.ai:** Settings → Connectors → Add Custom Connector,
@@ -366,7 +367,7 @@ Markdown reconciliation repairs missed watcher events.
 
 ## Multi-Vault Setup
 
-By default obsidian-mcp serves one vault (`VAULT_PATH`). If you need several
+By default simple-obsidian-mcp serves one vault (`VAULT_PATH`). If you need several
 completely separate vaults from one deployment — e.g. a private vault and a
 work vault, each only reachable by its own identity — set `VAULTS_CONFIG` to
 the path of a JSON file instead. Vault path-policy settings (`VAULT_PATH`,

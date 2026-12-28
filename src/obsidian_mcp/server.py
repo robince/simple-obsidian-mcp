@@ -373,7 +373,7 @@ _indices: dict[str, VaultIndex] = {}
 _watchers: dict[str, VaultWatcher] = {}
 _index = _CurrentVaultIndex()
 
-mcp = FastMCP(name="obsidian-mcp", instructions=_load_instructions(), auth=_build_auth())
+mcp = FastMCP(name="simple-obsidian-mcp", instructions=_load_instructions(), auth=_build_auth())
 mcp.add_middleware(VaultResolutionMiddleware())
 
 
@@ -995,11 +995,11 @@ def main() -> None:
     if _cfg.multi_vault:
         logger.info("Multi-vault mode: %d vault(s) configured (%s)", len(_cfg.vaults), ", ".join(_cfg.vaults))
     if _cfg.transport == "stdio":
-        logger.info("Starting obsidian-mcp (transport=stdio)")
+        logger.info("Starting simple-obsidian-mcp (transport=stdio)")
         mcp.run(transport=_cfg.transport)
     else:
         logger.info(
-            "Starting obsidian-mcp (transport=%s, host=%s, port=%d)",
+            "Starting simple-obsidian-mcp (transport=%s, host=%s, port=%d)",
             _cfg.transport, _cfg.host, _cfg.port,
         )
         mcp.run(
