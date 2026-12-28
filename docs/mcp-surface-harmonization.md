@@ -39,8 +39,11 @@ is always false because tools only touch the vault.
 | Destructive, not safe to repeat | `patch_file`, `write_canvas_tool`, `patch_canvas_tool`, `patch_base_tool` |
 
 Safe to repeat (`idempotentHint`) means that a second identical call leaves the vault
-unchanged, although it may return an error such as `revision_conflict`. Hints are
-advisory: `READ_ONLY`, authentication and path rules are what enforce access.
+unchanged, although it may return an error such as `revision_conflict`. It assumes
+that nothing else changed in between. Without a revision, a repeated `write_base_tool`
+overwrites an edit made since the first call, and a repeated `patch_frontmatter` sets
+or removes the same keys again; pass the revision you read to get a conflict instead.
+Hints are advisory: `READ_ONLY`, authentication and path rules are what enforce access.
 
 ## Raw reads and literal edits
 

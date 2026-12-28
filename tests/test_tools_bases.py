@@ -97,6 +97,16 @@ def test_write_base_overwrites_existing(tmp_path, vault_factory):
     assert data["views"][0]["name"] == "New"
 
 
+def test_write_base_leaves_identical_file_untouched(tmp_path, vault_factory):
+    vault_factory()
+    first = write_base("projects.base", formulas={"f": "1"})
+    before = (tmp_path / "projects.base").stat()
+    second = write_base("projects.base", formulas={"f": "1"})
+    after = (tmp_path / "projects.base").stat()
+    assert second["revision"] == first["revision"]
+    assert (after.st_ino, after.st_mtime_ns) == (before.st_ino, before.st_mtime_ns)
+
+
 def test_write_base_rejects_view_without_type(tmp_path, vault_factory):
     vault_factory({})
     with pytest.raises(ValueError, match="missing required 'type'"):

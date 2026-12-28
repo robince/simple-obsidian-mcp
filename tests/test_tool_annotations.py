@@ -128,6 +128,6 @@ async def test_annotations_match_behaviour(name, server, vault_factory, tmp_path
     assert (once == before) == read_only
     assert (twice == once) == idempotent
     if not destructive:
-        # Additive: every old file is still there with all of its lines.
+        # Additive: every old file is still there, with new content only at its end.
         for path, data in before.items():
-            assert set(data.splitlines()) <= set(twice[path].splitlines())
+            assert twice[path].startswith(data)
