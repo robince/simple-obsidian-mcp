@@ -1,13 +1,12 @@
 #!/usr/bin/env python3
-"""Standalone vault health-check: runs lint_schema_tool's logic directly
+"""Standalone vault health-check: runs the schema lint directly
 (no MCP client/network round-trip needed) and, only if it finds frontmatter
 schema violations, drops a note into the vault so a human notices without
 anyone needing to have asked. Silent (no note, no vault write) when the
 vault is clean — that's the point, no noise on every run.
 
-Meant to be invoked periodically by cron; see README.md's "Health-Check
-Cron" section for wiring examples (Docker container cron, or host cron +
-`docker exec`).
+Meant to be invoked periodically by cron on the host. The Docker image does
+not include it.
 
 Usage:
     VAULT_PATH=/path/to/vault python scripts/health_check.py

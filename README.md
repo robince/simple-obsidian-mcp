@@ -20,7 +20,7 @@ Upstream changes are not merged automatically. The `obsidian-remote-mcp` package
 
 ## Why simple-obsidian-mcp?
 
-The official Obsidian MCP plugin requires the Obsidian desktop app to be running and only works on the same machine. **simple-obsidian-mcp is a standalone server** — no Obsidian app needed.
+MCP servers that run as an Obsidian plugin need the desktop app to be open. **simple-obsidian-mcp is a standalone server** — no Obsidian app needed.
 
 The intended setup is to host simple-obsidian-mcp on a server or NAS where your vault is continuously synced (via [Syncthing](https://syncthing.net), [git](https://github.com/denolehov/obsidian-git), [rclone](https://rclone.org), or [Obsidian Sync](https://obsidian.md/sync)). Claude then connects to that server over the network, so:
 
@@ -73,7 +73,11 @@ VAULT_PATH=/your/vault uvx --from git+https://github.com/robince/simple-obsidian
 
 ## Configuration
 
-Copy `.env.example` to `.env` and set your vault path:
+The server reads environment variables. Docker Compose loads them from `.env`
+automatically, so copy `.env.example` to `.env` and edit it. When you run from source,
+pass the file yourself: `uv run --env-file .env simple-obsidian-mcp`.
+
+Docker Compose takes the vault from `HOST_VAULT_PATH`; everything else uses `VAULT_PATH`:
 
 ```env
 VAULT_PATH=/path/to/your/obsidian/vault
@@ -83,7 +87,6 @@ VAULT_PATH=/path/to/your/obsidian/vault
 # WRITE_PATHS=Notes/,Inbox/ # restrict writes to specific folders
 # DENY_READ_PATHS=.obsidian/,.trash/ # security boundary for all reads
 # DENY_WRITE_PATHS=.obsidian/,.trash/,_AI_INSTRUCTIONS.md
-# ALLOW_PERMANENT_DELETE=false
 # REQUIRE_WRITE_PRECONDITIONS=true # strict replacements for optional format tools
 # INDEX_RECONCILE_INTERVAL=900     # full Markdown hash sweep every 15 minutes
 # TRANSPORT=stdio           # stdio (default), http (recommended for network use), or sse (legacy)
@@ -158,25 +161,17 @@ for the two auth variants in detail.
 
 Set `ENABLE_CANVAS`, `ENABLE_EXCALIDRAW`, `ENABLE_KANBAN` or `ENABLE_BASES` to `true`
 to register the corresponding format group. All default to false. There is no
-focused/full selection. Delete, move, folder and bulk-edit MCP tools are not exposed.
+focused/full selection. Delete, move, folder and bulk-edit MCP tools are not exposed,
+so `ALLOW_PERMANENT_DELETE` currently has no effect.
 
 ## Usage with Claude Code
 
-Add to your MCP config (e.g. `~/.claude/mcp.json`):
-
-```json
-{
-  "mcpServers": {
-    "obsidian": {
-      "command": "uv",
-      "args": ["--directory", "/path/to/simple-obsidian-mcp", "run", "simple-obsidian-mcp"],
-      "env": {
-        "VAULT_PATH": "/path/to/your/obsidian/vault"
-      }
-    }
-  }
-}
+```bash
+claude mcp add obsidian -e VAULT_PATH=/path/to/your/obsidian/vault -- \
+  uv --directory /path/to/simple-obsidian-mcp run simple-obsidian-mcp
 ```
+
+This adds the server for the current project. Use `--scope user` to have it in every project.
 
 ## Usage with Claude Desktop
 
@@ -283,10 +278,10 @@ for claude.ai, or use either one alone.
 openssl rand -hex 32
 ```
 
-**2. Configure the server** (`docker-compose.yml` or `.env`):
+**2. Configure the server** in `.env`:
 ```env
-VAULT_PATH=/data/vault
-TRANSPORT=http
+HOST_VAULT_PATH=/path/to/vault   # Docker Compose; from source, set VAULT_PATH instead
+TRANSPORT=http                   # Docker Compose always uses http
 API_KEY=your-generated-key
 ```
 (`sse` also works here, but see the note under Option B — `http` is the
@@ -294,7 +289,7 @@ more robust choice and works identically for this bearer-key setup.)
 
 **3. Start:**
 ```bash
-docker compose up -d   # or: uv run simple-obsidian-mcp
+docker compose up -d   # or: uv run --env-file .env simple-obsidian-mcp
 ```
 
 **4. Connect from your MCP client** (anywhere on the network):
@@ -328,10 +323,10 @@ URL.
 
 Copy the generated **Client ID** and **Client Secret**.
 
-**2. Configure the server** (`docker-compose.yml` or `.env`):
+**2. Configure the server** in `.env`:
 ```env
-VAULT_PATH=/data/vault
-TRANSPORT=http
+HOST_VAULT_PATH=/path/to/vault   # Docker Compose; from source, set VAULT_PATH instead
+TRANSPORT=http                   # Docker Compose always uses http
 PUBLIC_BASE_URL=https://obsidian.example.com   # must match the GitHub callback host
 OAUTH_GITHUB_CLIENT_ID=your-client-id
 OAUTH_GITHUB_CLIENT_SECRET=your-client-secret
@@ -347,7 +342,7 @@ GitHub account.
 
 **3. Start:**
 ```bash
-docker compose up -d   # or: uv run simple-obsidian-mcp
+docker compose up -d   # or: uv run --env-file .env simple-obsidian-mcp
 ```
 
 **4. Connect from claude.ai:** Settings → Connectors → Add Custom Connector,
@@ -356,10 +351,9 @@ discovers everything else (`/.well-known/oauth-authorization-server`, PKCE,
 etc.) automatically and redirects you to GitHub to log in on first connect.
 
 > **Persistence in Docker:** OAuth client registrations and tokens are stored
-> under FastMCP's own data directory, which is *not* inside the vault volume
-> by default. Without a persistent mount there, every container restart logs
-> claude.ai out and forces re-authentication. Set `FASTMCP_HOME` to a mounted
-> path (see `docker-compose.yml`) to avoid that.
+> in `FASTMCP_HOME`. The standard `docker-compose.yml` keeps this in its `mcp-data`
+> volume, so logins survive restarts. If you run the container another way, mount a
+> persistent path there, or every restart forces clients to log in again.
 
 Keep the vault synced on the server with Syncthing, git+cron, rclone, or
 Obsidian Sync. The file watcher picks up normal changes, while periodic
@@ -417,7 +411,7 @@ scoped to that identity's vault(s) — there is no way to reach a vault an
 identity isn't listed for.
 
 An identity with more than one entry in `"vaults"` can switch between them:
-every tool accepts an optional `vault=<name>` argument for that one call. If
+every tool except `list_vaults` accepts an optional `vault=<name>` argument for that one call. If
 omitted, it uses the identity's configured `"default"`; an identity with
 several vaults and no default must pass `vault=` explicitly.
 `list_vaults()` returns `{vaults: [{name, description, is_default}]}`
@@ -475,7 +469,7 @@ inventing them.
 | Discovery | `list_files`, `search_files`, `list_attachments` |
 | Read | `read_file`, `read_files`, `read_frontmatter`, `get_file_outline`, `read_attachment` |
 | Write | `create_file`, `edit_file`, `append_file`, `patch_file`, `patch_frontmatter`, `add_attachment` |
-| Semantic extras | `get_backlinks`, `get_tasks` |
+| Links and tasks | `get_backlinks`, `get_tasks` |
 
 `read_file` returns raw Markdown including YAML. `edit_file` replaces exactly that
 content and requires `expectedRevision`. Incremental writes accept an optional
@@ -499,9 +493,12 @@ src/obsidian_mcp/
 ├── domain/
 │   ├── models.py      # Note dataclass (frontmatter, tags, wikilinks, tasks, …)
 │   ├── parser.py      # Markdown parser (YAML frontmatter, wikilinks, block refs, …)
+│   ├── yaml12.py      # YAML 1.2 reading and writing, as in Obsidian
 │   └── index.py       # VaultIndex — alias resolution, backlinks, tag tree, BFS
 ├── storage/
 │   ├── filesystem.py  # VaultStorage authorization and atomic writes
+│   ├── policy.py      # read/write/deny path rules
+│   ├── audit.py       # audit log file
 │   ├── locking.py     # hashed locks outside the synced vault
 │   └── watcher.py     # watchdog-based vault change detection (polling fallback)
 └── tools/
@@ -521,7 +518,7 @@ src/obsidian_mcp/
 
 ```bash
 uv run pytest -q       # complete automated suite
-uv run ruff check src/ tests/ scripts/run_local_smoke_test.py scripts/smoke_test_mcp.py
+uv run ruff check src tests scripts
 ```
 
 ### Local HTTP functional smoke test
@@ -549,4 +546,12 @@ only provide a path known to be outside that server's configured write scope.
 
 ## License
 
-MIT, the same as upstream. The original work is copyright Yannik Koellmann; see [LICENSE](LICENSE).
+[MIT](LICENSE), the same license as upstream.
+
+- Original work: copyright (c) 2026 Yannik Koellmann,
+  [ykoellmann/obsidian-mcp](https://github.com/ykoellmann/obsidian-mcp)
+- Modifications in this fork: copyright (c) 2026 Robin Ince
+
+If you copy or redistribute this project, keep both copyright notices and the license text.
+This fork is maintained separately and is not endorsed by the upstream author. Please do
+not report problems with it to the upstream project.
