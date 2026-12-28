@@ -1,6 +1,5 @@
-"""Tests that the optional plugin-format tool groups (Canvas/Excalidraw/Kanban/
-Bases) are only registered on the FastMCP server when their ENABLE_* flag is
-set — disabled tools must not appear in the client's tool list at all."""
+"""Tests that the optional plugin-format tool groups (Canvas/Bases) are only
+registered on the FastMCP server when their ENABLE_* flag is set — disabled tools must not appear in the client's tool list at all."""
 from __future__ import annotations
 
 import importlib
@@ -17,6 +16,10 @@ _FLAG_ENV = (
 
 _GROUP_TOOLS = {
     "canvas": {"list_canvases_tool", "read_canvas_tool", "write_canvas_tool", "patch_canvas_tool"},
+    "bases": {"list_bases_tool", "read_base_tool", "write_base_tool", "patch_base_tool"},
+}
+
+_REMOVED_TOOLS = {
     "excalidraw": {
         "list_excalidraw_tool", "read_excalidraw_tool",
         "write_excalidraw_tool", "patch_excalidraw_tool",
@@ -25,10 +28,6 @@ _GROUP_TOOLS = {
         "read_kanban_tool", "create_kanban_board_tool",
         "add_kanban_card_tool", "move_kanban_card_tool", "delete_kanban_card_tool",
     },
-    "bases": {"list_bases_tool", "read_base_tool", "write_base_tool", "patch_base_tool"},
-}
-
-_HIGH_RISK_TOOLS = {
     "move": {"move_note_tool"},
     "folder_rename": {"rename_folder_tool"},
     "bulk_replace": {"find_replace_in_vault_tool"},
@@ -58,17 +57,17 @@ async def test_all_flags_disabled_by_default(monkeypatch):
     names = {t.name for t in tools}
     for group_tools in _GROUP_TOOLS.values():
         assert names.isdisjoint(group_tools)
-    for group_tools in _HIGH_RISK_TOOLS.values():
+    for group_tools in _REMOVED_TOOLS.values():
         assert names.isdisjoint(group_tools)
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("flag, tools_for_flag", _HIGH_RISK_TOOLS.items())
-async def test_removed_high_risk_flags_do_not_register_tools(monkeypatch, flag, tools_for_flag):
+@pytest.mark.parametrize("flag, tools_for_flag", _REMOVED_TOOLS.items())
+async def test_removed_flags_do_not_register_tools(monkeypatch, flag, tools_for_flag):
     server = _reload_server(monkeypatch, **{flag: True})
     names = {tool.name for tool in await server.mcp.list_tools()}
     assert names.isdisjoint(tools_for_flag)
-    for other_flag, other_tools in _HIGH_RISK_TOOLS.items():
+    for other_flag, other_tools in _REMOVED_TOOLS.items():
         if other_flag != flag:
             assert names.isdisjoint(other_tools)
 
@@ -80,13 +79,11 @@ async def test_bases_flag_enables_only_bases_tools(monkeypatch):
     names = {t.name for t in tools}
     assert _GROUP_TOOLS["bases"] <= names
     assert names.isdisjoint(_GROUP_TOOLS["canvas"])
-    assert names.isdisjoint(_GROUP_TOOLS["excalidraw"])
-    assert names.isdisjoint(_GROUP_TOOLS["kanban"])
 
 
 @pytest.mark.asyncio
 async def test_all_flags_enabled(monkeypatch):
-    server = _reload_server(monkeypatch, canvas=True, excalidraw=True, kanban=True, bases=True)
+    server = _reload_server(monkeypatch, canvas=True, bases=True)
     tools = await server.mcp.list_tools()
     names = {t.name for t in tools}
     for group_tools in _GROUP_TOOLS.values():

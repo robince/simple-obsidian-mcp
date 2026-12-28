@@ -419,8 +419,6 @@ class Config:
     oauth_github_client_secret: str = field(init=False, repr=False)
     oauth_github_allowed_logins: tuple[str, ...] = field(init=False)
     enable_canvas: bool = field(init=False)
-    enable_excalidraw: bool = field(init=False)
-    enable_kanban: bool = field(init=False)
     enable_bases: bool = field(init=False)
 
     def __init__(self) -> None:
@@ -579,8 +577,6 @@ class Config:
         # Optional plugin-format tool groups — opt-in, disabled by default.
         for attribute, environment in (
             ("enable_canvas", "ENABLE_CANVAS"),
-            ("enable_excalidraw", "ENABLE_EXCALIDRAW"),
-            ("enable_kanban", "ENABLE_KANBAN"),
             ("enable_bases", "ENABLE_BASES"),
         ):
             set_value(

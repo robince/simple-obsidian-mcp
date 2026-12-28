@@ -3,7 +3,8 @@
 This fork makes a clean interface break from upstream: one 19-tool base surface, no
 focused/full profiles and no legacy MCP aliases. Reconnect clients after upgrading.
 The earlier default-surface proposal in TOOL_SURFACE_SIMPLIFICATION_PLAN.md is
-superseded. Optional Canvas, Excalidraw, Kanban and Bases groups remain opt-in.
+superseded. Optional Canvas and Bases groups remain opt-in. The Kanban and
+Excalidraw groups were removed: those files are Markdown, so the base tools cover them.
 
 ## Surface
 
