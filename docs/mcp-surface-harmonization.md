@@ -71,6 +71,12 @@ loopback or a private proxy network. Public listeners must require TLS; an
 application redirect cannot protect credentials already sent over HTTP.
 Authenticated downloads return `Cache-Control: no-store`.
 
+`list_attachments` returns only the types that can be uploaded. Direct reads are
+deliberately wider: `read_attachment` and HTTP GET return any visible file the read
+policy allows, and HTTP GET includes Markdown. Use the read paths to restrict them.
+Over HTTP, the MCP request limit grows with MAX_ATTACHMENT_BYTES (4 MiB minimum).
+Prefer HTTP PUT for large files, because MCP uploads pass through the client as base64.
+
 ## Search and pagination
 
 Listing matches LiveSync's input names: `prefix`, `limit`, `cursor`.

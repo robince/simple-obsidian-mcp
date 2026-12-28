@@ -13,12 +13,14 @@ from urllib.parse import urlsplit
 
 import fastmcp
 from fastmcp import FastMCP
-from fastmcp.exceptions import ResourceError
+from fastmcp.exceptions import ResourceError, ValidationError
 from fastmcp.server.auth import AccessToken, AuthProvider, MultiAuth, TokenVerifier
 from fastmcp.server.auth.providers.github import GitHubProvider
 from fastmcp.server.dependencies import get_access_token
 from fastmcp.server.middleware import Middleware, MiddlewareContext
 from fastmcp.tools.base import ToolResult
+from mcp.server.transport_security import DEFAULT_MAX_REQUEST_BODY_SIZE
+from pydantic import ValidationError as PydanticValidationError
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
@@ -285,6 +287,27 @@ def _select_vault(identity, requested: str | None) -> str:
     return requested
 
 
+def _structured_validation_errors(call_next):
+    """Report arguments that fail the tool's schema like any other invalid_input."""
+
+    async def call(context):
+        try:
+            return await call_next(context)
+        except ValidationError as exc:
+            message = "Invalid tool arguments"
+            if isinstance(exc.__cause__, PydanticValidationError):
+                # Leave out the rejected input, which can be a whole note.
+                message = "; ".join(
+                    ": ".join(filter(None, [".".join(map(str, error["loc"])), error["msg"]]))
+                    for error in exc.__cause__.errors(include_url=False, include_input=False)
+                )
+            return canonical_server.result(
+                {"error": {"code": "invalid_input", "message": message}}, is_error=True
+            )
+
+    return call
+
+
 class VaultResolutionMiddleware(Middleware):
     """In multi-vault mode, resolves which vault a tool call/resource read
     operates on and sets the current-vault contextvar for its duration —
@@ -322,6 +345,7 @@ class VaultResolutionMiddleware(Middleware):
             unknown = sorted(supplied - _canonical_arguments[tool_name])
             if unknown:
                 return canonical_server.result({"error": {"code": "invalid_input", "message": f"Unknown tool arguments: {', '.join(unknown)}"}}, is_error=True)
+            call_next = _structured_validation_errors(call_next)
         cfg = get_config()
         if not cfg.multi_vault:
             return await call_next(context)
@@ -373,7 +397,23 @@ _indices: dict[str, VaultIndex] = {}
 _watchers: dict[str, VaultWatcher] = {}
 _index = _CurrentVaultIndex()
 
-mcp = FastMCP(name="simple-obsidian-mcp", instructions=_load_instructions(), auth=_build_auth())
+class _Server(FastMCP):
+    """FastMCP.run() cannot set the request size limit, so set it on the app."""
+
+    max_request_body_size: int | None = None
+
+    def http_app(self, *args, **kwargs):
+        kwargs.setdefault("max_request_body_size", self.max_request_body_size)
+        return super().http_app(*args, **kwargs)
+
+
+def _request_body_limit(max_attachment_bytes: int) -> int:
+    """Fit a base64 add_attachment call, and never go below the MCP SDK's default."""
+    encoded = (max_attachment_bytes + 2) // 3 * 4
+    return max(DEFAULT_MAX_REQUEST_BODY_SIZE, encoded + 64 * 1024)
+
+
+mcp = _Server(name="simple-obsidian-mcp", instructions=_load_instructions(), auth=_build_auth())
 mcp.add_middleware(VaultResolutionMiddleware())
 
 
@@ -559,7 +599,7 @@ async def attachment_route(request: Request) -> Response:
         if method == "GET":
             try:
                 data = storage.read_bytes(path)
-            except FileNotFoundError:
+            except (FileNotFoundError, IsADirectoryError):
                 return JSONResponse({"error": "Attachment not found"}, status_code=404)
             mime, _ = mimetypes.guess_type(path)
             return Response(
@@ -1002,6 +1042,7 @@ def main() -> None:
             "Starting simple-obsidian-mcp (transport=%s, host=%s, port=%d)",
             _cfg.transport, _cfg.host, _cfg.port,
         )
+        mcp.max_request_body_size = _request_body_limit(_cfg.max_attachment_bytes)
         mcp.run(
             transport=_cfg.transport,
             host=_cfg.host,

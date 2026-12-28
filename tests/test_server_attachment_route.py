@@ -428,3 +428,53 @@ async def test_downloads_are_not_cacheable_across_identity_changes(tmp_path, mon
             assert response.status_code == 200
             assert response.content == expected
             assert response.headers["cache-control"] == "no-store"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path", ["folder", "folder.png"])
+async def test_download_route_reports_directories_as_not_found(
+    path, tmp_path, vault_factory, monkeypatch
+):
+    vault_factory({})
+    monkeypatch.setenv("API_KEY", "test-key")
+    (tmp_path / path).mkdir()
+
+    async with _client() as client:
+        resp = await client.get(
+            f"/attachments/{path}", headers={"Authorization": "Bearer test-key"}
+        )
+
+    assert resp.status_code == 404
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("limit", "status"), [(None, 413), (25 * 1024 * 1024, 200)])
+async def test_mcp_request_limit_follows_the_attachment_limit(
+    limit, status, vault_factory, monkeypatch
+):
+    vault_factory({})
+    monkeypatch.setattr(
+        server.mcp,
+        "max_request_body_size",
+        limit and server._request_body_limit(limit),
+    )
+    app = server.mcp.http_app(stateless_http=True, json_response=True)
+    message = {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {
+            "name": "read_file",
+            "arguments": {"path": "x.md", "unexpected": "x" * (5 * 1024 * 1024)},
+        },
+    }
+    async with app.router.lifespan_context(app), httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://testserver"
+    ) as client:
+        resp = await client.post(
+            "/mcp",
+            json=message,
+            headers={"Accept": "application/json, text/event-stream"},
+        )
+    assert resp.status_code == status
+    assert server._request_body_limit(1) == 4 * 1024 * 1024

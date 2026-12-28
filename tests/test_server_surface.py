@@ -87,10 +87,15 @@ async def test_tools_raw_workflow_and_errors(vault_factory, monkeypatch):
             "edit_file", {"path": "n.md", "content": "x"}, raise_on_error=False
         )
         assert missing.is_error
+        assert missing.structured_content["error"] == {
+            "code": "invalid_input",
+            "message": "expectedRevision: Missing required argument",
+        }
         bad_limit = await client.call_tool(
             "search_files", {"query": "x", "limit": 0}, raise_on_error=False
         )
-        assert bad_limit.is_error
+        assert bad_limit.structured_content["error"]["code"] == "invalid_input"
+        assert bad_limit.structured_content["error"]["message"].startswith("limit: ")
 
 
 def test_conventions_are_not_embedded(vault_factory):

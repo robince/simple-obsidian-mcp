@@ -8,6 +8,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import logging
 import math
 import mimetypes
 import re
@@ -36,9 +37,11 @@ from ..domain.models import RevisionConflictError, normalize_revision_token
 from ..domain.yaml12 import Yaml12Dumper, Yaml12Loader
 from ..storage.filesystem import VaultStorage
 from ..storage.locking import LockTimeoutError, acquire_lock
-from ..storage.policy import matches_path_rule
+from ..storage.policy import VaultPathError, matches_path_rule
 from .attachments import _ALLOWED_ATTACHMENT_SUFFIXES, validate_attachment_path
 from .audit import log_write
+
+logger = logging.getLogger(__name__)
 
 MAX_READ = 512_000
 MAX_WRITE = 512_000
@@ -212,6 +215,8 @@ def error_data(exc: Exception) -> dict:
         return {"code": "unavailable", "message": f"{exc}; nothing was changed, retry shortly"}
     if isinstance(exc, IndexBuildingError):
         return {"code": "unavailable", "message": str(exc)}
+    if isinstance(exc, IsADirectoryError):
+        return {"code": "invalid_input", "message": "Path is a directory, not a file"}
     if isinstance(exc, Problem):
         code = exc.code
     elif isinstance(exc, PermissionError):
@@ -245,7 +250,10 @@ def read_files(files: list[ReadRequest]) -> dict:
         try:
             item["result"] = {"ok": True, "data": read_file(**request.model_dump())}
         except Exception as exc:
-            item["result"] = {"ok": False, "error": error_data(exc)}
+            error = error_data(exc)
+            if error["code"] == "internal":
+                logger.exception("Canonical batch read failed")
+            item["result"] = {"ok": False, "error": error}
         if wire_size(data) > MAX_BATCH:
             item["result"] = reserved
     return data
@@ -334,6 +342,18 @@ def dump_yaml(mapping: dict, newline: str) -> str:
     return text.replace("\n", newline)
 
 
+def value_end(node: yaml.Node) -> int:
+    """Index just after a value's own text, before any comments that follow it."""
+    if isinstance(node, yaml.CollectionNode) and not node.flow_style and node.value:
+        # A block collection's own end mark is the start of the next token.
+        last = node.value[-1]
+        return value_end(last[1] if isinstance(last, tuple) else last)
+    if isinstance(node, yaml.ScalarNode) and node.style in {"|", ">"}:
+        # The end mark includes blank lines; content is indented, so never looks like a comment.
+        return node.start_mark.index
+    return node.end_mark.index
+
+
 def edit_yaml(source: str, result: dict, changed: set[str], newline: str) -> str:
     """Rewrite only the changed top-level keys, so other lines stay as written.
 
@@ -350,7 +370,7 @@ def edit_yaml(source: str, result: dict, changed: set[str], newline: str) -> str
     if simple:
         starts = [key.start_mark.index for key, _ in pairs] + [len(source)]
         output = [source[: starts[0]]]
-        for (key, _), start, end in zip(pairs, starts, starts[1:], strict=False):
+        for (key, value), start, end in zip(pairs, starts, starts[1:], strict=False):
             name, block = key.value, source[start:end]
             if name in result and name not in changed:
                 output.append(block)
@@ -360,7 +380,8 @@ def edit_yaml(source: str, result: dict, changed: set[str], newline: str) -> str
             # Comments and blank lines after an edited key belong to the next one.
             lines = file_lines(block)
             keep = len(lines)
-            while keep and (not lines[keep - 1].strip() or lines[keep - 1].startswith("#")):
+            own = len(file_lines(source[start : max(value_end(value), key.end_mark.index)]))
+            while keep > own and (not lines[keep - 1].strip() or lines[keep - 1].startswith("#")):
                 keep -= 1
             output.extend(lines[keep:])
         present = {key.value for key, _ in pairs}
@@ -396,7 +417,8 @@ def get_file_outline(path: str) -> dict:
     heading_bytes = 0
     tokens = parser.parse("".join(markdown))
     for i, token in enumerate(tokens):
-        if token.type != "heading_open" or token.map is None:
+        # Headings inside quotes and lists do not start a section of the document.
+        if token.type != "heading_open" or token.map is None or token.level != 0:
             continue
         inline = tokens[i + 1]
         heading_bytes += len(inline.content.encode("utf-8"))
@@ -443,6 +465,8 @@ def mutate(
             path, raw, current = raw_read(path, expected)
             content = transform(raw)
             encoded = bounded_text(content, MAX_WRITE)
+            if content == raw:
+                return {"path": path, "revision": current}
             revision = storage.write_bytes_atomic(path, encoded, expected_revision=current)
     log_write(tool, path, "updated Markdown")
     if index is not None:
@@ -792,7 +816,7 @@ def search_files(
         try:
             path, raw, revision = raw_read(path)
             fingerprint.update(dumps([path, revision]).encode())
-        except (OSError, Problem) as exc:
+        except (OSError, Problem, VaultPathError) as exc:
             if isinstance(exc, PermissionError):
                 continue
             unindexed += 1

@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import base64
+import os
 
 import pytest
 
+from obsidian_mcp.config import get_config
 from obsidian_mcp.domain.models import RevisionConflictError
+from obsidian_mcp.storage.audit import read_entries
 from obsidian_mcp.tools import canonical as c
 
 
@@ -467,3 +470,110 @@ def test_temporary_conditions_are_reported_as_retryable():
         data = c.error_data(exc)
         assert data["code"] == "unavailable"
         assert str(exc) in data["message"]
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        '"hello\n# not a comment"',
+        "'hello\n# not a comment'",
+        '["a", "b\n# not a comment"]',
+        '{k: "b\n# not a comment"}',
+        '\n  - x\n  - "b\n# not a comment"',
+        '\n  k: "b\n# not a comment"',
+    ],
+)
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+def test_patch_frontmatter_leaves_nothing_behind_from_multiline_values(
+    writable, tmp_path, value, newline
+):
+    writable({})
+    note = tmp_path / "n.md"
+    after = "\n# about next\nnext: 1\n---\n".replace("\n", newline)
+    before = f"---\ndesc: {value}\n".replace("\n", newline)
+    note.write_bytes((before + after).encode())
+    c.patch_frontmatter("n.md", {"desc": "new"})
+    assert note.read_bytes().decode() == f"---{newline}desc: new{newline}" + after
+    note.write_bytes((before + after).encode())
+    c.patch_frontmatter("n.md", {}, ["desc"])
+    assert note.read_bytes().decode() == f"---{newline}" + after
+
+
+@pytest.mark.parametrize("value", ["[a]", "\n  - a", "\n- a", "|\n  text", ">\n  text\n", "", "x"])
+def test_patch_frontmatter_keeps_comments_after_an_edited_value(writable, value):
+    writable({"n.md": f"---\na: {value}\n\n# about b\nb: 1\n---\n"})
+    c.patch_frontmatter("n.md", {}, ["a"])
+    assert c.read_file("n.md")["content"].endswith("\n# about b\nb: 1\n---\n")
+
+
+def test_outline_ignores_headings_inside_quotes_and_lists(writable):
+    writable({"n.md": "# A\ntext\n> # Quoted\n\n- # Listed\n\nmore\n# B\n"})
+    headings = c.get_file_outline("n.md")["headings"]
+    assert [(h["text"], h["startLine"], h["endLine"]) for h in headings] == [
+        ("A", 1, 7),
+        ("B", 8, 8),
+    ]
+
+
+def test_edits_without_a_change_do_not_write(writable, tmp_path):
+    writable({"n.md": "---\na: 1\n---\nBody\n"})
+    note = tmp_path / "n.md"
+    os.utime(note, (1, 1))
+    log = get_config().audit_log_path
+    before = read_entries(log)
+    raw = c.read_file("n.md")
+    revision = raw["revision"]
+    result = c.patch_frontmatter("n.md", {"a": 1}, ["missing"], revision)
+    assert result == {"path": "n.md", "revision": revision, "updated": [], "removed": []}
+    assert c.edit_file("n.md", raw["content"], revision)["revision"] == revision
+    assert c.patch_file("n.md", "Body", "Body")["replacements"] == 1
+    assert note.stat().st_mtime == 1
+    assert read_entries(log) == before
+    with pytest.raises(c.RevisionConflictError):
+        c.patch_frontmatter("n.md", {"a": 1}, None, "sha256:" + "0" * 64)
+
+
+def test_no_op_edit_still_needs_write_access(vault_factory, monkeypatch):
+    monkeypatch.setenv("READ_ONLY", "true")
+    vault_factory({"n.md": "---\na: 1\n---\n"})
+    with pytest.raises(PermissionError):
+        c.patch_frontmatter("n.md", {"a": 1})
+
+
+def test_search_skips_a_note_replaced_by_a_symlink(writable, tmp_path, monkeypatch):
+    writable({"a.md": "word", "b.md": "word"})
+    original = c.raw_read
+
+    def swap(path, *args):
+        if path == "b.md":
+            (tmp_path / "b.md").unlink()
+            (tmp_path / "b.md").symlink_to(tmp_path / "a.md")
+        return original(path, *args)
+
+    monkeypatch.setattr(c, "raw_read", swap)
+    found = c.search_files("word")
+    assert [r["path"] for r in found["results"]] == ["a.md"]
+    assert found["incomplete"] and found["unindexedFiles"] == 1
+
+
+def test_batch_read_logs_internal_errors(writable, monkeypatch, caplog):
+    writable({"n.md": "x"})
+
+    def fail(*args, **kwargs):
+        raise RuntimeError("private detail")
+
+    monkeypatch.setattr(c, "raw_read", fail)
+    data = c.read_files([c.ReadRequest(path="n.md")])
+    assert data["files"][0]["result"]["error"] == {"code": "internal", "message": "Operation failed"}
+    assert "private detail" in caplog.text
+
+
+def test_reading_a_directory_is_invalid_input(writable, tmp_path):
+    writable({})
+    (tmp_path / "dir.png").mkdir()
+    with pytest.raises(IsADirectoryError) as exc:
+        c.read_attachment("dir.png")
+    assert c.error_data(exc.value) == {
+        "code": "invalid_input",
+        "message": "Path is a directory, not a file",
+    }

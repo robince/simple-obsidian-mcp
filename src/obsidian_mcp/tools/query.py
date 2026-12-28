@@ -49,6 +49,7 @@ def get_tasks(
     for name, value in (("due_before", due_before), ("due_after", due_after)):
         if value is not None and not _is_iso_day(value):
             raise ValueError(f"{name} must be a valid YYYY-MM-DD date")
+    tag = tag.removeprefix("#") if tag else None
     cfg = get_config()
     all_notes = index.get_all_notes()
     results: list[dict] = []

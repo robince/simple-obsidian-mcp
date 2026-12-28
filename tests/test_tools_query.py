@@ -100,3 +100,9 @@ def test_task_line_can_be_used_with_a_ranged_read(vault_factory, tmp_path, raw):
     idx.build()
     line = get_tasks(idx)[0]["line"]
     assert c.read_file("tasks.md", line, line)["content"].strip() == "- [ ] Task"
+
+
+@pytest.mark.parametrize("tag", ["work", "#work"])
+def test_get_tasks_accepts_a_tag_with_or_without_hash(vault_factory, tag):
+    idx = vault_factory({"a.md": "#work\n- [ ] One\n", "b.md": "- [ ] Two\n"})
+    assert [t["text"] for t in get_tasks(idx, tag=tag)] == ["One"]

@@ -6,7 +6,8 @@ The implementation follows the final user decision: a clean break with a single
 
 ## Automated and HTTP checks
 
-- Complete Python suite: 638 passing tests, covering existing storage/auth/index
+- Complete Python suite: 638 passing tests on that date (later commits removed unused
+  modules and their tests, so the current count differs), covering existing storage/auth/index
   protection and the new API, raw content, writes, search, pagination and batching.
 - Ruff checks pass for source, tests and the smoke/benchmark scripts.
 - Authenticated localhost HTTP smoke test passes against a disposable vault:
