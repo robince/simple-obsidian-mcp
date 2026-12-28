@@ -29,7 +29,9 @@ from .config import (
     ConfigError,
     get_config,
     load_vaults_file,
+    reset_current_identity,
     reset_current_vault,
+    set_current_identity,
     set_current_vault,
 )
 from .domain.index import VaultIndex
@@ -368,9 +370,11 @@ class VaultResolutionMiddleware(Middleware):
             return await call_next(context)
 
         token = set_current_vault(vault_name)
+        identity_token = set_current_identity(identity)
         try:
             return await call_next(context)
         finally:
+            reset_current_identity(identity_token)
             reset_current_vault(token)
 
     async def on_read_resource(self, context: MiddlewareContext, call_next):
@@ -379,14 +383,17 @@ class VaultResolutionMiddleware(Middleware):
             return await call_next(context)
 
         try:
-            vault_name = _select_vault(_resolve_identity(cfg), None)
+            identity = _resolve_identity(cfg)
+            vault_name = _select_vault(identity, None)
         except PermissionError as exc:
             raise ResourceError(str(exc)) from exc
 
         token = set_current_vault(vault_name)
+        identity_token = set_current_identity(identity)
         try:
             return await call_next(context)
         finally:
+            reset_current_identity(identity_token)
             reset_current_vault(token)
 
 
@@ -571,6 +578,7 @@ async def attachment_route(request: Request) -> Response:
     # Authenticate and choose a vault before any path-policy check so callers
     # cannot probe protected path boundaries through response differences.
     vault_name: str | None = None
+    identity = None
     access_token = await _check_bearer_token(request, cfg)
     if access_token is not None:
         if cfg.multi_vault:
@@ -587,6 +595,7 @@ async def attachment_route(request: Request) -> Response:
         return JSONResponse({"error": "unauthorized"}, status_code=401)
 
     context_token = set_current_vault(vault_name)
+    identity_token = set_current_identity(identity)
     try:
         storage = VaultStorage.from_config(cfg)
         try:
@@ -637,6 +646,7 @@ async def attachment_route(request: Request) -> Response:
             return JSONResponse({"error": "forbidden"}, status_code=403)
         return JSONResponse(result)
     finally:
+        reset_current_identity(identity_token)
         reset_current_vault(context_token)
 
 
@@ -1004,7 +1014,12 @@ def main() -> None:
     for name, vault in _cfg.vaults.items():
         context_token = set_current_vault(name)
         try:
-            policy = VaultAccessPolicy.from_config(_cfg)
+            # The index and watcher are shared by every identity, so their
+            # policy stays the vault's own: per-identity read scoping is a
+            # per-call filter on results, not a narrower index.
+            policy = VaultAccessPolicy.from_config(
+                _cfg, apply_identity_overrides=False
+            )
         finally:
             reset_current_vault(context_token)
         VaultStorage(policy).probe_create_only_support()
